@@ -1,0 +1,129 @@
+apiVersion: audit.k8s.io/v1
+kind: Policy
+# Bỏ qua giai đoạn RequestReceived để giảm thiểu log rác
+omitStages:
+  - "RequestReceived"
+
+rules:
+  # 1. LOẠI BỎ LOG KHÔNG CẦN THIẾT
+  # Bỏ qua các request liên quan đến Event (Event API) vì chúng được tạo ra mỗi khi ghi event trong cluster
+  - level: None
+    resources:
+      - group: ""
+        resources: ["events"]
+
+  # Bỏ qua các endpoint healthcheck hoặc thu thập metrics
+  - level: None
+    nonResourceURLs:
+      - "/healthz*"
+      - "/livez*"
+      - "/readyz*"
+      - "/version"
+      - "/metrics"
+
+  # Bỏ qua toàn bộ request đo lường tài nguyên từ Metrics-Server (Metrics API)
+  - level: None
+    resources:
+      - group: "metrics.k8s.io"
+      
+
+  # Bỏ qua các request liên quan đến Lease (Leader Election) của các controller
+  - level: None
+    resources:
+      - group: "coordination.k8s.io"
+        resources: ["leases"]
+  
+  # Bỏ qua các request liên quan đến Endpoints/EndpointSlices do các controller Discovery (kube-controller-manager) thực hiện watch liên tục
+  - level: None
+    verbs: ["get", "list", "watch"]
+    resources:
+      - group: ""
+        resources: ["endpoints"]
+      - group: "discovery.k8s.io"
+        resources: ["endpointslices"]
+
+  # BỎ QUA WATCH TỪ CÁC TÀI KHOẢN HỆ THỐNG
+  - level: None
+    users:
+      - "system:kube-controller-manager"
+      - "system:serviceaccount:kube-system:kube-proxy"
+      - "system:serviceaccount:kube-system:kindnet"
+      - "system:kube-scheduler"
+      - "system:apiserver"
+    verbs: ["watch"]
+
+  # BỎ QUA WATCH TỪ CÁC NODES
+  - level: None
+    userGroups:
+      - "system:nodes"
+    verbs: ["watch"]
+
+  # BỎ QUA KIỂM TRA QUYỀN NỘI BỘ
+  - level: None
+    users:
+      - "system:serviceaccount:kube-system:metrics-server"
+    resources:
+      - group: "authorization.k8s.io"
+        resources: ["subjectaccessreviews"]
+
+  # BỎ QUA QUÉT DISCOVERY API TỪ CÁC CONTROLLER DỌN DẸP
+  - level: None
+    users:
+      - "system:serviceaccount:kube-system:generic-garbage-collector"
+      - "system:serviceaccount:kube-system:resourcequota-controller"
+      - "system:serviceaccount:falco:falco-k8s-metacollector"
+    verbs: ["get"]
+    nonResourceURLs:
+      - "/api*"
+      - "/apis*"
+
+  # 2. MỨC REQUESTRESPONSE (Ghi toàn bộ Request & Response body)
+  # Phát hiện cấp quyền leo thang trong rules, clusterroles (Rule 28, 39, 40, 42)
+  - level: RequestResponse
+    resources:
+      - group: "rbac.authorization.k8s.io"
+        resources: ["roles", "clusterroles"]
+
+  # 3. MỨC REQUEST (Ghi Metadata + Request body, không ghi Response)
+  # Cần thiết để đọc cấu hình YAML khi tạo/sửa tài nguyên 
+  # nhằm phân tích hostNetwork, hostPath, privileged, 
+  # nodePort, admission webhooks (Rule 23, 24, 25, 29, 31, 34-38, 43)
+  - level: Request
+    verbs: ["create", "update", "patch"]
+    resources:
+      - group: ""
+        resources: ["pods", "services", "configmaps", "pods/ephemeralcontainers", "serviceaccounts"]
+      - group: "apps"
+        resources: ["daemonsets", "deployments", "statefulsets", "replicasets"]
+      - group: "batch"
+        resources: ["cronjobs", "jobs"]
+      - group: "networking.k8s.io"
+        resources: ["ingresses", "networkpolicies"]
+      - group: "rbac.authorization.k8s.io"
+        resources: ["rolebindings", "clusterrolebindings"]
+      - group: "admissionregistration.k8s.io"
+        resources: ["mutatingwebhookconfigurations", "validatingwebhookconfigurations"]
+      - group: "certificates.k8s.io"
+        resources: ["certificatesigningrequests"]
+      - group: "authorization.k8s.io"
+        resources: ["selfsubjectaccessreviews", "selfsubjectrulesreviews"]
+
+  # 4. MỨC METADATA ĐẶC BIỆT (Chỉ ghi Metadata: user, IP, requestURI, verb)
+  # Cực kỳ quan trọng: Lấy requestURI để decode lệnh `kubectl exec` (Rule 4, 5, 18, 19, 20)
+  # và theo dõi truy cập Secrets/ConfigMaps (Rule 2, 3, 6-8, 21) 
+  # KHÔNG ghi lại giá trị nhạy cảm bên trong.
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: 
+        - "secrets"
+        - "pods/exec"
+        - "pods/attach"       
+        - "pods/portforward"  
+        - "nodes/proxy"
+        - "serviceaccounts/token"
+        - "pods/log"
+
+  # 5. DEFAULT CATCH-ALL
+  # Ghi nhận siêu dữ liệu cho tất cả các request khác để phục vụ nhóm rule Discovery / Reconnaissance (Rule 11, 12, 13)
+  - level: Metadata

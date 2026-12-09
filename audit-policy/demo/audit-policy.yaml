@@ -1,0 +1,58 @@
+apiVersion: audit.k8s.io/v1
+kind: Policy
+rules:
+  # ====================================================================
+  # RULE 1: LEVEL NONE
+  # Bỏ qua log hoàn toàn cho các request spam/healthcheck để bớt rác
+  # ====================================================================
+  - level: None
+    nonResourceURLs:
+      - "/healthz*"
+      - "/livez*"
+      - "/readyz*"
+      - "/version"
+    verbs: ["get"]
+
+  # ====================================================================
+  # RULE 2: LEVEL REQUESTRESPONSE + STAGE RESPONSECOMPLETE
+  # Demo cho SECRET: Thấy đầy đủ Request/Response payload (kể cả base64 data)
+  # Chỉ log ở stage cuối khi request đã hoàn tất.
+  # ====================================================================
+  - level: RequestResponse
+    resources:
+      - group: ""
+        resources: ["secrets"]
+    stages:
+      - ResponseComplete
+
+  # ====================================================================
+  # RULE 3: LEVEL REQUEST + BẮT NHIỀU STAGES
+  # Demo cho STAGE: Dùng với `kubectl logs -f` hoặc `kubectl exec`
+  # Sẽ thấy xuất hiện lần lượt: RequestReceived -> ResponseStarted -> ResponseComplete
+  # ====================================================================
+  - level: Request
+    resources:
+      - group: ""
+        resources: ["pods/log", "pods/exec"]
+    stages:
+      - RequestReceived
+      - ResponseStarted
+      - ResponseComplete
+
+  # ====================================================================
+  # RULE 4: LEVEL METADATA
+  # Demo cho PODS: Chỉ ghi lại thông tin Metadata (user, time, action),
+  # KHÔNG chứa nội dung spec hay status của Pod -> Log rất gọn nhẹ.
+  # ====================================================================
+  - level: Metadata
+    resources:
+      - group: ""
+        resources: ["pods"]
+
+  # ====================================================================
+  # RULE DEFAULT (Catch-all)
+  # Các resource còn lại chỉ ghi mức Metadata ở stage ResponseComplete
+  # ====================================================================
+  - level: Metadata
+    stages:
+      - ResponseComplete

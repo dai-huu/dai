@@ -1,0 +1,253 @@
+# Lệnh để xem render đang chạy là gì
+# helm get manifest vector-audit -n vector > ~/vector/vector-audit-current-rendered.yaml
+
+# Thu thập Audit Log trên Control Plane Node
+# helm install vector-audit vector/vector -n vector -f values-audit.yaml --version 0.58.0
+# helm upgrade vector-audit vector/vector -n vector -f values-audit.yaml ---version 0.58.0
+
+role: "Agent"
+
+# Vault KV trong ảnh là KV v2, nên đường dẫn API phải có `/data/`.
+# Agent init container ghi secret vào /vault/secrets trước khi Vector khởi động.
+# Khi xoay credential, hãy restart rollout Vector để nạp giá trị mới.
+podAnnotations:
+  vault.hashicorp.com/tls-skip-verify: "true"
+  vault.hashicorp.com/agent-inject: "true"
+  vault.hashicorp.com/agent-pre-populate-only: "true"
+  vault.hashicorp.com/agent-init-first: "true"
+  # Giữ nguyên case của tên file (như SPLUNK_HEC_TOKEN, ES_USER), tránh bị đổi thành chữ thường.
+  vault.hashicorp.com/preserve-secret-case: "true"
+  vault.hashicorp.com/role: "myk8s-role"
+  vault.hashicorp.com/agent-inject-secret-SPLUNK_HEC_TOKEN: "secret/data/splunk"
+  vault.hashicorp.com/agent-inject-template-SPLUNK_HEC_TOKEN: |
+    {{- with secret "secret/data/splunk" -}}
+    {{ .Data.data.splunk_HEC_token }}
+    {{- end -}}
+  vault.hashicorp.com/agent-inject-secret-ES_USER: "secret/data/elastic"
+  vault.hashicorp.com/agent-inject-template-ES_USER: |
+    {{- with secret "secret/data/elastic" -}}
+    {{ .Data.data.user }}
+    {{- end -}}
+  vault.hashicorp.com/agent-inject-secret-ES_PASSWORD: "secret/data/elastic"
+  vault.hashicorp.com/agent-inject-template-ES_PASSWORD: |
+    {{- with secret "secret/data/elastic" -}}
+    {{ .Data.data.password }}
+    {{- end -}}
+
+# Chỉ định Pod CHỈ được phép chạy trên Control Plane / Master Node
+nodeSelector:
+  node-role.kubernetes.io/control-plane: ""
+
+# nếu muốn lấy node name để gửi sang Splunk, thì cần thêm env sau vào container vector
+# env:
+#   - name: NODE_NAME
+#     valueFrom:
+#       fieldRef:
+#         fieldPath: spec.nodeName
+
+# Mount trực tiếp đường dẫn audit từ Control Plane Node
+extraVolumes:
+  - name: k8s-audit-dir
+    hostPath:
+      path: "/var/log/kubernetes/audit"
+      type: "Directory"
+
+  - name: elasticsearch-ca
+    secret:
+      secretName: elasticsearch-ca
+
+extraVolumeMounts:
+  - name: k8s-audit-dir
+    mountPath: "/var/log/kubernetes/audit"
+
+  - name: elasticsearch-ca
+    mountPath: /etc/vector/certs
+    readOnly: true
+
+service:
+  enabled: false
+serviceHeadless:
+  enabled: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  limits:
+    cpu: 100m
+    memory: 512Mi
+
+customConfig:
+  data_dir: /vector-data-dir
+
+  secret:
+    my_secrets:
+      type: directory
+      # Các file được Vault Agent Injector tạo lúc Pod khởi động.
+      path: /vault/secrets
+      # Xóa khoảng trắng thừa ở cuối file
+      remove_trailing_whitespace: true
+
+  sources:
+    k8s_audit_file: 
+      type: "file" 
+      include: 
+        - "/var/log/kubernetes/audit/*.log" 
+      # ignore_older_secs: 86400
+
+      # giới hạn dung lượng tối đa (tính theo byte) cho một dòng log 
+      # mà Vector cho phép đọc vào hệ thống.
+      max_line_bytes: 1048576
+
+      oldest_first: true
+
+  transforms:
+    process_audit_logs_for_splunk:
+      type: "remap"
+      inputs:
+        - "k8s_audit_file"
+      source: |
+        # Lưu JSON vào .parsed_data, giữ raw text ở .log
+        .parsed_data = parse_json!(.message)
+        .log = .message
+
+        # Xóa vì đã xử lý
+        del(.message)
+        # Xóa vì không cần, host này là tên container name của vector
+        del(.host)
+
+        # Xóa managedFields vì không cần thiết cho security/SOC
+        del(.parsed_data.responseObject.metadata.managedFields)
+        del(.parsed_data.requestObject.metadata.managedFields)
+
+        .host_key = "minikube-cluster"
+
+        # lấy timestamp là stageTimestamp (vd: 2026-10-07T04:28:39.817815Z) trong audit log
+        # %Y-%m-%dT%H:%M:%S: Đại diện cho năm-tháng-ngày giờ:phút:giây.
+        # %.f: Đại diện cho phần thập phân của giây.
+        # Z: thêm chữ "Z" ở cuối để đại diện cho múi giờ UTC.
+        .timestamp = parse_timestamp!(.parsed_data.stageTimestamp, format: "%Y-%m-%dT%H:%M:%S%.fZ")
+
+        #.node_name = get_env_var("NODE_NAME") ?? "unknown-node"
+
+    process_audit_logs_for_es:
+      type: "remap"
+      inputs:
+        - "k8s_audit_file"
+      source: |
+        .host = {"name": "minikube-cluster"}
+        parsed_data = parse_json!(.message)
+        .timestamp = parse_timestamp!(parsed_data.stageTimestamp, format: "%Y-%m-%dT%H:%M:%S%.fZ")
+
+    parse_k8s_audit_for_falco:
+      type: "remap"
+      inputs:
+        - "k8s_audit_file"
+      source: |
+        . = parse_json!(.message)
+
+  sinks:
+    splunk_audit_hec:
+      type: "splunk_hec_logs"
+      inputs:
+        - "process_audit_logs_for_splunk"
+        #- "k8s_audit_file"
+      endpoint: "https://192.168.139.223:8088"
+      default_token: SECRET[my_secrets.SPLUNK_HEC_TOKEN]
+      index: "k8s-log"
+      sourcetype: "kube:apiserver-audit"
+      # Báo cho Vector lấy trường node_name làm host chính gửi sang Splunk
+      #host_key: "node_name"
+
+      host_key: "host_key"
+
+      compression: gzip
+
+      request:
+        # Thời gian chờ ban đầu trước khi retry request lỗi
+        retry_initial_backoff_secs: 1
+        # Thời gian chờ tối đa giữa các lần retry
+        retry_max_duration_secs: 30
+        # Thời gian tối đa chờ một request trước khi timeout
+        timeout_secs: 180
+
+      batch:
+        # khoảng 2MB
+        max_bytes: 2097152
+
+      buffer:
+        type: disk
+        # 1GB
+        max_size: 1048576000 
+
+      tls:
+        verify_certificate: false
+      encoding:
+        codec: "json"
+        # Loại bỏ các trường không cần thiết
+        # source_type là của vector (ở đây là source_type là file)
+        # host_key trong trường hợp này đã được dùng làm host (bên splunk), nên không cần thiết phải gửi sang Splunk nữa, sẽ bị trùng.
+        except_fields: ["source_type", "host_key"]
+        
+    elasticsearch_audit:
+      type: "elasticsearch"
+      inputs:
+        - "process_audit_logs_for_es"
+        #-"k8s_audit_file"
+
+      compression: gzip
+
+      pipeline: "logs-kubernetes.audit_logs-1.85.5"
+
+      mode: data_stream	
+      data_stream:
+        type: "logs"
+        dataset: "kubernetes.audit_logs"
+        namespace: "default"
+
+      batch:
+        # Khoảng 256 KB
+        max_bytes: 256000 
+        max_events: 100
+        timeout_secs: 1
+
+      distribution:
+        # Thời gian chờ ban đầu để thử khôi phục endpoint unhealthy
+        retry_initial_backoff_secs: 1
+        # Thời gian chờ tối đa giữa các lần thử khôi phục endpoint
+        retry_max_duration_secs: 30
+
+      buffer:
+        type: disk
+        # 1GB
+        max_size: 1048576000 
+
+      endpoints:
+        - https://54.255.236.202:9200
+
+      tls:
+        ca_file: /etc/vector/certs/certificate_authority.crt
+        verify_hostname: false
+
+      auth:
+        strategy: basic
+        user: SECRET[my_secrets.ES_USER]
+        password: SECRET[my_secrets.ES_PASSWORD]
+
+      encoding:
+        except_fields: ["source_type"]
+
+    falco_audit:
+      type: "http"
+      inputs:
+        - parse_k8s_audit_for_falco
+      uri: "http://falco-k8saudit-webhook.falco.svc.cluster.local:9765/k8s-audit"
+      method: "post"
+      encoding:
+        codec: "json"
+      request:
+        timeout_secs: 60
+      buffer:
+        type: disk
+        # 1GB
+        max_size: 1048576000

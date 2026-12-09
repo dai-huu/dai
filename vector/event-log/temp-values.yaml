@@ -1,0 +1,60 @@
+# Set role Aggregator để Vector nhận Kubernetes Event từ Event Exporter.
+# Aggregator chạy dạng Deployment, không chạy một Pod trên mỗi node.
+# Service phải có tên vector-events để endpoint bên Event Exporter khớp, do đó cần cài Helm release như sau:
+# helm install vector-events vector/vector -f values.yaml -n vector
+
+role: Aggregator
+
+# Số lượng Pod Vector Aggregator.
+replicas: 1
+
+# Tài nguyên cho Pod Vector.
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    cpu: 100m
+    memory: 128Mi
+
+# Bật Service để Event Exporter gửi Event tới Vector.
+service:
+  enabled: true
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8686
+      targetPort: 8686
+      protocol: TCP
+
+# Cấu hình values.yaml cho Vector Helm chart.
+customConfig:
+
+  # Thư mục lưu trạng thái của Vector.
+  data_dir: /vector-data-dir
+
+  # 1. SOURCES: Nhận Event dạng JSON qua HTTP.
+  sources:
+    kubernetes_events_http:
+      type: http_server
+      address: 0.0.0.0:8686
+      path: /events
+      decoding:
+        codec: json
+
+  # 2. SINKS: Gửi Event đã nhận tới Splunk HEC.
+  sinks:
+    splunk_hec_sink:
+      type: splunk_hec_logs
+      # Sink này lấy dữ liệu trực tiếp từ HTTP source ở trên.
+      inputs:
+        - kubernetes_events_http
+
+      # Cấu hình kết nối tới Splunk HEC.
+      tls:
+        verify_certificate: false
+      endpoint: "https://your-splunk-server:8088"
+      default_token: "your-splunk-token-here"
+      index: "your-kubernetes-events-index"
+      encoding:
+        codec: json

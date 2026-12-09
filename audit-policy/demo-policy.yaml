@@ -1,0 +1,55 @@
+apiVersion: audit.k8s.io/v1
+kind: Policy
+# Bỏ qua giai đoạn RequestReceived ở cấp độ toàn cục để giảm thiểu lượng log rác.
+# Log sẽ chỉ được ghi khi request đã xử lý xong (ResponseComplete) hoặc gặp lỗi (Panic).
+omitStages:
+  - "RequestReceived"
+
+rules:
+  # ---------------------------------------------------------
+  # LEVEL: None
+  # Mục đích: Bỏ qua hoàn toàn, không ghi log để tiết kiệm tài nguyên.
+  # Áp dụng: Các request hệ thống không quan trọng, liên tục gọi để check health.
+  # ---------------------------------------------------------
+  - level: None
+    nonResourceURLs:
+      - "/healthz*"
+      - "/version"
+      - "/swagger*"
+
+  # ---------------------------------------------------------
+  # LEVEL: Metadata
+  # Mục đích: Ghi lại thông tin người dùng, thời gian, và loại hành động. KHÔNG ghi nội dung.
+  # Áp dụng: Đọc Secret. Việc không ghi request/response body giúp tránh rò rỉ mật khẩu/token.
+  # ---------------------------------------------------------
+  - level: Metadata
+    resources:
+      - group: "" # Core API Group
+        resources: ["secrets"]
+
+  # ---------------------------------------------------------
+  # LEVEL: Request
+  # Mục đích: Ghi Metadata + Nội dung Request (không ghi Response).
+  # Áp dụng: Xem chính xác quản trị viên đã gửi cấu hình gì khi tạo hoặc sửa đổi ConfigMap.
+  # ---------------------------------------------------------
+  - level: Request
+    verbs: ["create", "update", "patch", "delete"]
+    resources:
+      - group: ""
+        resources: ["configmaps"]
+
+  # ---------------------------------------------------------
+  # LEVEL: RequestResponse & Tùy chỉnh STAGE
+  # Mục đích: Mức độ chi tiết nhất (Metadata + Request Body + Response Body).
+  # Áp dụng: Theo dõi chặt chẽ mọi hành động của tài khoản siêu quản trị (system:admin).
+  # ---------------------------------------------------------
+  - level: RequestResponse
+    users: ["system:admin"]
+    # Ghi đè cấu hình omitStages toàn cục ở trên nếu muốn theo dõi cả lúc request mới đến
+    # omitStages: [] 
+
+  # ---------------------------------------------------------
+  # CATCH-ALL (Quy tắc mặc định)
+  # Mục đích: Bắt tất cả các request còn lại không lọt vào các quy tắc trên ở mức Metadata.
+  # ---------------------------------------------------------
+  - level: Metadata

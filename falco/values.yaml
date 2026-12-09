@@ -1,0 +1,92 @@
+# values.yaml
+# helm install falco -n falco falcosecurity/falco -f values.yaml --version 9.2.0  
+
+
+controller:
+  kind: daemonset
+
+driver:
+  enabled: true
+  kind: auto
+
+scc:
+  # -- Create OpenShift's Security Context Constraint.
+  create: false
+
+resources:
+  # -- Although resources needed are subjective on the actual workload we provide
+  # a sane defaults ones. If you have more questions or concerns, please refer
+  # to #falco slack channel for more info about it.
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  # -- Maximum amount of resources that Falco container could get.
+  # If you are enabling more than one source in falco, than consider to increase
+  # the cpu limits.
+  limits:
+    cpu: 1000m
+    memory: 1024Mi
+
+falco:
+  json_output: true
+
+  #xuất alert ra stdout để vector thu thập
+  stdout_output:
+    enabled: true
+
+  # tắt do trùng với stdout_output
+  syslog_output:
+    enabled: false
+
+collectors:
+  # -- Enable/disable all the metadata collectors.
+  enabled: true
+
+  # -- This collector is designed to collect metadata from various container engines and provide a unified interface through the container plugin.
+  # When enabled, it will deploy the container plugin and use it to collect metadata from the container engines.
+  # Keep in mind that the old collectors (docker, containerd, crio, podman) will use the container plugin to collect metadata under the hood.
+  containerEngine:
+    # -- Enable Container Engine support.
+    enabled: true
+
+  # -- kubernetes holds the configuration for the kubernetes collector. Starting from version 0.37.0 of Falco, the legacy
+  # kubernetes client has been removed. A new standalone component named k8s-metacollector and a Falco plugin have been developed
+  # to solve the issues that were present in the old implementation. More info here: https://github.com/falcosecurity/falco/issues/2973
+  kubernetes:
+    # -- enabled specifies whether the Kubernetes metadata should be collected using the k8smeta plugin and the k8s-metacollector component.
+    # It will deploy the k8s-metacollector external component that fetches Kubernetes metadata and pushes them to Falco instances.
+    # For more info see:
+    # https://github.com/falcosecurity/k8s-metacollector
+    # https://github.com/falcosecurity/charts/tree/master/charts/k8s-metacollector
+    # When this option is disabled, Falco falls back to the container annotations to grab the metadata.
+    # In such a case, only the ID, name, namespace, labels of the pod will be available.
+    enabled: true
+
+customRules:
+  my-custom-rules.yaml: |-
+    # --- Disable rule mặc định ---
+    # - rule: Drop and execute new binary in container
+    #   enabled: false
+
+    # --- Thêm custom rule mới ---
+    # - rule: Unauthorized Shell in Container (My custom rule)
+    #   desc: Detect when a shell is spawned inside a container
+    #   condition: >
+    #     spawned_process and 
+    #     container and 
+    #     proc.name in (bash, sh, zsh)
+    #   output: "Shell spawned in container (user=%user.name container_id=%container.id image=%container.image.repository command=%proc.cmdline)"
+    #   priority: WARNING
+    #   tags: [container, shell]
+
+    # Khai báo Macro định nghĩa các hành vi cấp phát/thu hồi Volume hợp lệ của Kubelet
+    # (Dựa vào cmdline để bắt chuẩn xác ngay cả khi không rõ parent process)
+    - macro: minikube_kubelet_volume_ops
+      condition: >
+        (proc.name in ("mount", "umount")) and 
+        (proc.pname = "kubelet" or proc.cmdline contains "/var/lib/kubelet/pods/")      
+    # Đưa macro vào rule gốc của Falco
+    - rule: Drop and execute new binary in container
+      condition: and not minikube_kubelet_volume_ops
+      override:
+        condition: append

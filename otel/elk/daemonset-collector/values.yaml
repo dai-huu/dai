@@ -1,0 +1,146 @@
+# Chế độ triển khai: daemonset chạy một pod trên mỗi node
+mode: daemonset
+
+# Cấu hình Docker image cho OpenTelemetry Collector
+image:
+  repository: otel/opentelemetry-collector-k8s
+
+# Tắt việc tạo Kubernetes Service vì chúng ta không mở port nào để nhận dữ liệu
+service:
+  enabled: false
+
+securityContext:
+  runAsUser: 0
+
+# Các presets để bật các tính năng thu thập dữ liệu
+presets:
+  # Thêm file_log receiver vào logs pipeline - thu thập logs từ các container
+  logsCollection:
+    enabled: true
+    # Bật option này để thu thập logs của chính OTel Collector (nếu muốn)
+    includeCollectorLogs: false
+    # Bật option này để lưu checkpoints vào thư mục host. (/var/lib/otelcol/)
+    storeCheckpoints: true
+    # Giới hạn kích thước tối đa của một bản ghi log sau khi được ghép, tính bằng byte.
+    # Khi đạt giới hạn này, OTel sẽ dừng ghép và gửi bản ghi hiện tại đi.
+    maxRecombineLogSize: 102400
+
+  # Thêm k8s_attributes processor vào tất cả pipelines - thêm thông tin K8s metadata vào logs (như là namespace, pod name, container name, v.v.)
+  kubernetesAttributes:
+    enabled: true
+  # Thêm resourcedetection/env processor vào tất cả pipelines - xác định thông tin về môi trường để gắn thêm các tags vào logs (như là cluster name, hoặc các thông tin khác tùy thuộc vào cloud provider, v.v.)
+  resourceDetection:
+    enabled: true
+
+extraVolumes:
+  # Tạo thêm volume để mount root filesystem của Node vào Pod, để OTel Collector có thể đọc log từ journald.
+  - name: hostfs
+    hostPath:
+      path: /
+  # Khai báo thêm volume để lưu cursor của journald trên ổ cứng của Node
+  - name: journald-cursor
+    hostPath:
+      path: /var/lib/otelcol/journald
+      # Sử dụng DirectoryOrCreate để Kubernetes tự tạo thư mục nếu trên Node chưa có
+      type: DirectoryOrCreate
+extraVolumeMounts:
+  - name: hostfs
+    mountPath: /hostfs
+    readOnly: true
+  # Mount volume đó vào đường dẫn mà extension file_storage đang dùng
+  - name: journald-cursor
+    mountPath: /var/lib/otelcol/journald
+    readOnly: false
+
+config:
+  # Khai báo nơi lưu trữ con trỏ trạng thái (Cursor)
+  extensions:
+    file_storage/journald:
+      directory: /var/lib/otelcol/journald
+
+  receivers:
+    # Tắt các receiver mặc định
+    jaeger: null
+    prometheus: null
+    zipkin: null
+
+    # Mặc định (nếu không cấu hình gì) journald receiver này sẽ nó sẽ đọc log (tất cả loại log) mới xuất hiện 
+    # với mức độ ưu tiên từ info trở lên và tiếp tục chờ đọc log mới.
+    # Các thông tin giống như chạy lệnh sau: journalctl --priority info 
+    journald:
+      root_path: /hostfs
+      # Có thể là /var/log/journal hoặc /run/log/journal, tùy thuộc vào hệ thống.
+      # Chạy 1 trong 2 lệnh sau trên host để test: 
+      # ls -la /var/log/journal /run/log/journal
+      # journalctl --header | grep "File path"
+      directory: /var/log/journal
+      journalctl_path: /usr/bin/journalctl
+      
+      # Gọi extension lưu trạng thái để không bỏ sót log khi Pod restart
+      storage: file_storage/journald
+
+      # Nếu bật, raw data được đọc từ journalctl sẽ được thêm vào dưới dạng attribute 'log.record.original'.
+      include_log_record_original: true
+
+      # Đọc log mới xuất hiện từ thời điểm được triển khai (không đọc log cũ).
+      start_at: end
+
+      # Sử dụng 'matches' để kết hợp nhiều điều kiện bằng phép HOẶC (OR).
+      # Bất kỳ log nào khớp với MỘT TRONG CÁC điều kiện dưới đây đều sẽ được thu thập.
+      matches:
+        # Lọc theo Unit
+        # systemctl list-units --type=service --all 
+        - _SYSTEMD_UNIT: ssh.service
+
+        # Lọc theo Identifier
+        # journalctl -F SYSLOG_IDENTIFIER
+        - SYSLOG_IDENTIFIER: sudo
+        - SYSLOG_IDENTIFIER: su
+        - SYSLOG_IDENTIFIER: systemd 
+            
+      # Mức độ log: Lấy từ Info trở lên (bao gồm Info, Warn, Error, Fatal)
+      priority: info
+
+      # Nếu bật, sẽ đọc log từ dmesg (kernel log).
+      dmesg: false
+
+  exporters: 
+    # Sử dụng OTLP qua gRPC (chuẩn mặc định được Elastic APM hỗ trợ)
+    otlp_grpc:
+      # BẠN CẦN THAY ĐỔI DÒNG NÀY: Điền địa chỉ IP/Domain và Port của APM Server
+      endpoint: "http://54.255.205.86:8200"
+      
+      # Cấu hình xác thực bằng Secret Token (đã tạo lúc cấu hình APM Server, ví dụ: token là " 123")
+      headers:
+        Authorization: "Bearer 123"
+        
+      tls:
+        insecure: true 
+
+  service:
+    extensions: [health_check, file_storage/journald]
+    pipelines:
+      # Pipeline cho dữ liệu log
+      logs:
+        receivers: [file_log, journald]
+        exporters: [otlp_grpc]
+
+      # Tắt các pipeline mặc định không liên quan đến log
+      metrics: null
+      traces: null
+
+# Tắt các port mặc định của OTel Collector (không cần thiết nếu chỉ thu thập log)
+ports:
+  jaeger-compact:
+    enabled: false
+  jaeger-thrift:
+    enabled: false
+  jaeger-grpc:
+    enabled: false
+  zipkin:
+    enabled: false
+  otlp:
+    enabled: false
+  otlp-http:
+    enabled: false
+

@@ -1,0 +1,42 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vulnerable-httpd
+  namespace: default
+  labels:
+    app: vulnerable-httpd
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: vulnerable-httpd
+  template:
+    metadata:
+      labels:
+        app: vulnerable-httpd
+    spec:
+      containers:
+        - name: httpd
+          image: httpd:2.4.49
+          ports:
+            - name: http
+              containerPort: 80
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vulnerable-httpd
+  namespace: default
+spec:
+  selector:
+    app: vulnerable-httpd
+  ports:
+    - port: 80
+      targetPort: http

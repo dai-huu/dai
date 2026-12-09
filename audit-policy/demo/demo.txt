@@ -1,0 +1,23 @@
+Demo: Level RequestResponse + Stage ResponseComplete (Cho Secret)
+Tạo một Secret mới để thấy toàn bộ payload (bao gồm cả dữ liệu mã hóa base64) bị ghi lại ở kết quả trả về:
+    kubectl create secret generic demo-secret --from-literal=api_key=SuperSecret123
+Xuất hiện 1 event duy nhất có stage: "ResponseComplete" và level: "RequestResponse".
+
+Demo: Level Request + Đủ 3 Stage (pods/log & pods/exec)
+lệnh 
+    kubectl get pods -w
+Chạy lệnh xem stream log của 1 Pod bất kỳ để thấy các Stage nối tiếp nhau theo thời gian thực:
+    # Chạy lệnh stream log: 
+    kubectl logs -f $POD_NAME -n kube-system
+Ngay lập tức: Xuất hiện event stage: "RequestReceived" (API Server tiếp nhận request).
+Sau vài millisecond: Xuất hiện event stage: "ResponseStarted" (Kết nối stream HTTP được thiết lập).
+Nhấn Ctrl + C: Xuất hiện event stage: "ResponseComplete" (Kết thúc request).
+
+Demo: Level Metadata (Cho Pods)
+Thực hiện hành động thao tác với Pod để thấy thông tin thu được rất gọn nhẹ, không có body detail:
+    kubectl get pods -n kube-system
+Event bắn ra có level: "Metadata".Log chỉ chứa thông tin Who (user/system), What (verb: get, resource: pods), When (timestamp),
+hoàn toàn không có danh sách các Pod hay cấu hình chi tiết bên trong.
+
+Dọn dẹp sau khi demo xong
+    kubectl delete secret demo-secret

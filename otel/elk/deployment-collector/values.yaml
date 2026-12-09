@@ -1,0 +1,167 @@
+# Nếu chưa add repo:
+# helm repo add open-telemetry https://open-telemetry.github.io/opentelemetry helm-charts
+# Nếu chưa tạo namespace:
+# kubectl create ns otel
+# Install:
+# helm install -n otel deployment-otel-collector open-telemetry/opentelemetry-collector -f values.yaml
+
+
+# Chế độ triển khai: Chạy dưới dạng Deployment (chỉ 1 pod duy nhất)
+# Điều này tránh việc duplicate dữ liệu khi thu thập cluster-level data (như k8s events, objects).
+mode: deployment
+
+# Số lượng replica
+replicaCount: 1
+
+# Cấu hình Docker image cho OpenTelemetry Collector
+image:
+  repository: otel/opentelemetry-collector-k8s
+
+# Tắt việc tạo Kubernetes Service vì chúng ta không mở port nào để nhận dữ liệu
+service:
+  enabled: false
+
+# Cấu hình để ép Pod chỉ chạy trên Control Plane node ("minikube")
+nodeSelector:
+  #kubernetes.io/hostname: "minikube"
+  node-role.kubernetes.io/control-plane: ""
+
+# Cấu hình SecurityContext để chạy OTel Collector với quyền root (để có thể đọc file audit log)
+securityContext:
+  runAsUser: 0
+
+# Các presets để bật các tính năng thu thập dữ liệu ở cấp độ cụm (Cluster-level)
+presets:
+  # Xác định thông tin về môi trường (như cluster name)
+  resourceDetection:
+    enabled: true
+  
+  # Thu thập K8s Events. Mặc định receiver này có tên là `k8sobjects`.
+  kubernetesEvents:
+    enabled: true
+    # Khi bật tùy chọn useK8sEventsReceiver: true, preset sẽ sử dụng receiver k8s_events thay vì k8sobjects.
+    useK8sEventsReceiver: true
+  
+  Thu thập K8s Objects metadata. Mặc định receiver này cũng tên là `k8sobjects`.
+  kubernetesObjects:
+    enabled: false
+    # khi bật, sẽ thu thập khi có bất kỳ sự thay đổi nào của object thay vì kéo định kỳ.
+    watch: true
+        # Core Kubernetes workload resources: pods, nodes, namespaces, services, serviceaccounts, deployments, replicasets, daemonsets, statefulsets, jobs, cronjobs
+    core:
+      enabled: true
+    # RBAC resources: roles, rolebindings, clusterroles, clusterrolebindings
+    rbac:
+      enabled: true
+    # Storage resources: storageclasses, persistentvolumes, persistentvolumeclaims
+    storage:
+      enabled: true
+    # Networking resources: ingresses, networkpolicies
+    networking:
+      enabled: true
+    # Autoscaling resources: horizontalpodautoscalers
+    autoscaling:
+      enabled: true
+      # VPA resources: verticalpodautoscalers (requires VPA CRD to be installed)
+      vpa:
+        enabled: false
+    # Policy resources: poddisruptionbudgets
+    policy:
+      enabled: true
+    # API extensions resources: customresourcedefinitions
+    apiExtensions:
+      enabled: true
+    
+
+# Mount thư mục chứa Audit Log từ Host (Control Plane) vào Pod
+extraVolumes:
+  - name: k8s-audit-logs
+    hostPath:
+      path: /var/log/kubernetes/audit/
+      type: DirectoryOrCreate
+
+extraVolumeMounts:
+  - name: k8s-audit-logs
+    mountPath: /var/log/kubernetes/audit/
+    readOnly: true
+
+# Cấu hình thu thập Audit Log và luồng dữ liệu (Pipelines)
+config:
+  receivers:
+    # Tắt các receiver mặc định
+    jaeger: null
+    prometheus: null
+    zipkin: null
+
+    # Khai báo receiver file_log để đọc file audit.log
+    file_log/audit:
+      include:
+        - /var/log/kubernetes/audit/*.log
+
+      # start_at quyết định vị trí bắt đầu đọc file log khi OTel Collector khởi động.
+      # 'end' (giống lệnh tail -f): Bỏ qua các log cũ đã có trong file, chỉ đọc các log mới sinh ra từ thời điểm này.
+      # Điều này giúp tránh việc OTel gửi lại log cũ mỗi khi Pod bị khởi động lại.
+      # (Nếu bạn muốn đọc lại file từ dòng đầu tiên, bạn có thể đổi thành 'beginning').
+      start_at: end
+
+      # Audit log của k8s là dạng JSON, ta dùng json_parser để trích xuất dữ liệu
+      operators:
+
+          # json_parser sẽ "dịch" chuỗi JSON đó thành các trường dữ liệu có cấu trúc (key-value)
+          # và lưu mặc định vào một vùng gọi là 'attributes'.
+        - type: json_parser
+
+          # Cấu hình timestamp giúp OTel gán thời gian chuẩn xác cho sự kiện.
+          timestamp:
+
+            # Thay vì lấy thời gian lúc OTel đọc file log, 
+            # ta lấy thời gian thực tế của sự kiện từ trường stageTimestamp trong JSON.
+            parse_from: attributes.stageTimestamp
+
+            # Audit log của k8s có định dạng ISO 8601: YYYY-MM-DDTHH:mm:ss.millisecondsZ.
+            # Cung cấp layout này để OTel biết cách "dịch" chuỗi thời gian trong log thành timestamp chuẩn.
+            layout: '%Y-%m-%dT%H:%M:%S.%LZ'
+
+  exporters: 
+    # Xuất dữ liệu tới Elastic APM Server
+    otlp_grpc:
+      # BẠN CẦN THAY ĐỔI DÒNG NÀY: Điền địa chỉ IP/Domain và Port của APM Server:
+      # ví dụ: endpoint: "http://18.142.50.247:8200" hoặc endpoint: "http://apm.example.com:8200"
+      endpoint: "http://54.255.205.86:8200"
+      
+      # Cấu hình xác thực bằng Secret Token (đã tạo lúc cấu hình APM Server, ví dụ: token là " 123")
+      headers:
+        Authorization: "Bearer 123"
+      tls:
+        insecure: true 
+
+  service:
+    pipelines:
+      # Pipeline: Xử lý Logs (Bao gồm Audit Log và K8s Events)
+      logs:
+        # Cắm các receiver vào pipeline:
+        # - k8s_events: receiver đọc K8s Events
+        # - k8sobjects: Tên mặc định của receiver được sinh ra bởi cả 2 preset kubernetesEvents và kubernetesObjects
+        # - file_log/audit: receiver đọc audit log ta vừa định nghĩa
+        #receivers: [k8s_events, k8sobjects, file_log/audit]
+        receivers: [k8s_events, file_log/audit]
+        exporters: [otlp_grpc]
+
+      # Tắt các pipeline mặc định không liên quan đến log
+      metrics: null
+      traces: null
+
+# Tắt các port mặc định của OTel Collector (không cần thiết nếu chỉ thu thập log)
+ports:
+  jaeger-compact:
+    enabled: false
+  jaeger-thrift:
+    enabled: false
+  jaeger-grpc:
+    enabled: false
+  zipkin:
+    enabled: false
+  otlp:
+    enabled: false
+  otlp-http:
+    enabled: false

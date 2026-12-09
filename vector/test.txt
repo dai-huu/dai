@@ -1,0 +1,3 @@
+helm get manifest vector -n vector > vector/vector-manifest.yaml
+
+helm get manifest vector-audit -n vector > vector/vector-audit-manifest.yaml

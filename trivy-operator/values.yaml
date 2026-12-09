@@ -1,0 +1,124 @@
+# helm install trivy aqua/trivy-operator -n trivy -f trivy-operator/values.yaml --version 0.38.1
+
+# Để trống = scan tat ca namespace.
+targetNamespaces: ""
+# Namespace khong scan.
+excludeNamespaces: ""
+
+nodeSelector:
+  kubernetes.io/hostname: minikube-m02
+
+scanJobNodeSelector:
+  kubernetes.io/hostname: minikube-m02
+
+operator:
+  # Scan CVE trong container image.
+  vulnerabilityScannerEnabled: true
+  # Tạo SBOM cho image.
+  sbomGenerationEnabled: true
+  # Kiểm tra lỗi cấu hình Kubernetes.
+  configAuditScannerEnabled: true
+  # Kiểm tra quyền RBAC.
+  rbacAssessmentScannerEnabled: true
+  # Kiểm tra cấu hình hạ tầng/node.
+  infraAssessmentScannerEnabled: true
+  # Kiểm tra compliance như CIS, NSA va PSS.
+  clusterComplianceEnabled: true
+
+  builtInTrivyServer: false
+
+  # So scan Job duoc chay dong thoi.
+  scanJobsConcurrentLimit: 3
+  # Thoi gian toi da cho mot scan Job.
+  scanJobTimeout: "5m"
+  # -- the flag to enable cluster sbom cache generation
+  clusterSbomCacheEnabled: true
+  # Thời gian xóa report trong Kubernetes. "" = không xóa report.
+  scannerReportTTL: "24h"
+  # -- cacheReportTTL the flag to set how long a cluster sbom report should exist. "" means that the cacheReportTTL feature is disabled
+  cacheReportTTL: "120h"
+
+  # Xóa scan Job sau khi hoàn thành.
+  scanJobTTL: ""
+
+  webhookBroadcastURL: "http://vector.vector.svc.cluster.local:8080/trivy"
+  webhookBroadcastTimeout: 30s
+  webhookBroadcastCustomHeaders: "Content-Type: application/json"
+  webhookSendDeletedReports: false
+
+compliance:
+  # -- failEntriesLimit the flag to limit the number of fail entries per control check in the cluster compliance detail report
+  # this limit is for preventing the report from being too large per control checks
+  failEntriesLimit: 10
+  # -- reportType this flag control the type of report generated (summary or all)
+  reportType: summary
+  # -- cron this flag control the cron interval for compliance report generation
+  cron: "*/5 * * * *"
+
+  # -- specs is a list of compliance specs to be used by the cluster compliance scanner
+  #  - k8s-cis-1.23
+  #  - k8s-nsa-1.0
+  #  - k8s-pss-baseline-0.1
+  #  - k8s-pss-restricted-0.1
+  #  - eks-cis-1.4
+  #  - rke2-cis-1.24
+  specs:
+    - k8s-cis-1.23
+    - k8s-nsa-1.0
+    - k8s-pss-baseline-0.1
+    - k8s-pss-restricted-0.1
+
+trivy:
+  # Operator giao tiep voi built-in Trivy Server.
+  mode: ClientServer
+  # Scan container image.
+  command: image
+  # trivy server
+  serverURL: http://192.168.139.223:4954
+  serverToken: "trivy-server-test-token"
+
+  # # -- resources resource requests and limits for scan job containers
+  # resources:
+  #   requests:
+  #     cpu: 100m
+  #     memory: 100M
+  #     # ephemeralStorage: "2Gi"
+  #   limits:
+  #     cpu: 200m
+  #     memory: 200M
+  #     # ephemeralStorage: "2Gi"
+
+  # -- additionalVulnerabilityReportFields is a comma separated list of additional fields which
+  # can be added to the VulnerabilityReport. Supported parameters: Description, Links, CVSS, Target, Class, PackagePath and PackageType
+  additionalVulnerabilityReportFields: "Target, Class, PackagePath, PackageType"
+
+# -- alternateReportStorage is the flag to enable alternate storage for all trivy reports (crds) in the form json files inside of a persistent volume
+alternateReportStorage:
+  enabled: false
+  #enabled: true
+  mountPath: "/mnt/data/trivy-operator"
+  volumeName: "trivy-operator-pvc"
+  storage: "10Gi"
+  # -- storageClassName for the PVC (optional, uses cluster default if not specified)
+  # minikube addons enable csi-hostpath-driver
+
+  # storageClassName: "csi-hostpath-sc"
+
+  # Mặc định, nếu helm uninstall thì Persistent Volume cũng sẽ mất dẫn đến mất dữ liệu
+  # "csi-hostpath-sc": vị trí lưu trữ tại /var/lib/csi-hostpath-data/
+  # Cần cấu hình lại Storage Class, cần chỉnh volumeBindingMode: WaitForFirstConsumer
+  # vì mặc định là Immediate, dẫn đến việc PV được tạo ra với topology node khác, khi Pod chạy trên node khác sẽ không mount được PV.
+  # WaitForFirstConsumer: chờ đến khi có Pod sử dụng PVC rồi mới gắn/cấp phát PV
+  # để tránh việc PV được tạo ra với topology node khác.
+  # Hoặc tạo 1 Storage Class mới (có thể tên là "csi-hostpath-worker", apply file csi-hostpath-worker.yaml) 
+  # có cấu hình volumeBindingMode: WaitForFirstConsumer
+  
+  storageClassName: "csi-hostpath-worker"
+  podSecurityContext:
+    runAsUser: 10000
+    fsGroup: 10000
+
+trivyOperator:
+  scanJobCompressLogs: false
+  # -- scanJobsInSameNamespace control whether to run vulnerability scan jobs in same namespace of workload
+  scanJobsInSameNamespace: true

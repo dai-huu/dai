@@ -1,0 +1,29 @@
+# Tên cluster Kubernetes, được thêm vào metadata của log trong Splunk.
+clusterName: minikube-cluster
+
+agent:
+  # Chạy collector dạng agent trên các node Kubernetes.
+  enabled: true
+
+# Cấu hình gửi log tới Splunk Enterprise qua HEC.
+splunkPlatform:
+  # Thay bằng địa chỉ HEC thật của Splunk Enterprise.
+  endpoint: "https://splunk.example.com:8088/services/collector"
+  # Thay bằng token HEC thật.
+  token: "CHANGE_ME"
+  index: "your-index"
+  source: "otel-minikube-cluster"
+  sourcetype: "k8s-pod/container-log"
+  insecureSkipVerify: true
+
+logsCollection:
+  # Chỉ bật thu thập log container.
+  containers:
+    enabled: true
+  # Không thu thập log system qua journald.
+  journald:
+    enabled: false
+
+# clusterReceiver: metrics trạng thái Kubernetes như số pod, deployment và node.
+clusterReceiver:
+  enabled: false

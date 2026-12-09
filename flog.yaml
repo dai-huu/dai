@@ -1,0 +1,33 @@
+# Tao nhieu pod cung chay flog de gia lap log trong Kubernetes.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: flog
+  labels:
+    app: flog
+spec:
+  # Thay đổi để chọn số lượng pod sinh log.
+  replicas: 20
+  selector:
+    matchLabels:
+      app: flog
+  template:
+    metadata:
+      labels:
+        app: flog
+    spec:
+      containers:
+      - name: flog
+        image: mingrammer/flog:latest
+        args:
+        - "-f"
+        - "json"
+        - "-t"
+        - "stdout"
+        # Chay lien tuc. Bo -l neu chi muon sinh mot so log nhat dinh.
+        - "-l"
+        # Khoang cach giua hai log cua moi pod.
+        # Vi du: 1s = 1 log/giay; 100ms = 10 log/giay; 10s = 1 log/10 giay.
+        - "-d"
+        - "100ms"
+

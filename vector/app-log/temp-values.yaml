@@ -1,0 +1,42 @@
+# Set role Agent để deploy Vector chạy dưới dạng Daemon (mỗi node 1 pod Vector)
+role: Agent
+
+# Agent chỉ gửi log ra ngoài, không cần Service để nhận traffic vào.
+service:
+  enabled: false
+
+# Giới hạn tài nguyên cho Pod Vector.
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    cpu: 100m
+    memory: 128Mi
+
+# Cấu hình values.yaml cho Vector Helm chart
+customConfig:
+
+  # Thư mục lưu trạng thái (checkpoint/offset)
+  # Giúp Vector nhớ đã đọc tới đâu trong log file, tránh đọc lại log cũ khi pod Vector restart.
+  data_dir: /vector-data-dir
+
+  # 1. SOURCES: Nguồn thu thập dữ liệu
+  sources:
+    k8s_logs_source:
+      type: kubernetes_logs
+
+  # 2. SINKS: Cổng đẩy dữ liệu ra
+  sinks:
+    splunk_hec_sink:
+      type: splunk_hec_logs
+      # Sink này lấy dữ liệu trực tiếp từ Source ở trên
+      inputs: 
+        - k8s_logs_source 
+      
+      # Cấu hình kết nối tới Splunk HEC
+      tls:
+        verify_certificate: false
+      endpoint: "https://your-splunk-server:8088"
+      default_token: "your-splunk-token-here"
+      index: "your-kubernetes-logs-index"

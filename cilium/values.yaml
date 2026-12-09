@@ -1,0 +1,24 @@
+# helm install cilium cilium/cilium --version 1.20.5 -f cilium/values.yaml --namespace kube-system
+# https://github.com/cilium/cilium/blob/v1.20.5/install/kubernetes/cilium/README.md
+
+# -- Configure the kube-proxy replacement in Cilium BPF datapath
+# Valid options are "true" or "false".
+# ref: https://docs.cilium.io/en/stable/network/kubernetes/kubeproxy-free/
+# @schema@
+# type: [string, boolean]
+# @schema@
+kubeProxyReplacement: "true"
+
+# -- (string) Kubernetes service host - use "auto" for automatic lookup from the cluster-info ConfigMap
+k8sServiceHost: 192.168.49.2
+
+# -- (string) Kubernetes service port
+k8sServicePort: 8443
+
+hubble:
+  relay:
+    enabled: true
+    # -- Roll out Hubble Relay pods automatically when configmap is updated.
+    rollOutPods: true
+  ui:
+    enabled: true

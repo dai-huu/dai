@@ -1,0 +1,481 @@
+# helm install vector vector/vector -n vector -f values.yaml --version 0.58.0
+# helm upgrade vector vector/vector -n vector -f values.yaml --version 0.58.0
+
+# Lệnh để xem render đang chạy là gì
+# helm get manifest vector -n vector > ~/vector/vector-current-rendered.yaml
+
+# Set role Agent để deploy Vector chạy dưới dạng Daemon (mỗi node 1 pod Vector)
+role: Agent
+
+# Vault KV trong ảnh là KV v2, nên đường dẫn API phải có `/data/`.
+# Agent init container ghi secret vào volume dùng chung tại /vault/secrets trước
+# khi Vector khởi động. `agent-pre-populate-only` là phù hợp với các credential
+# tĩnh; khi xoay secret, hãy restart rollout Vector để nạp giá trị mới.
+podAnnotations:
+  vault.hashicorp.com/tls-skip-verify: "true"
+  vault.hashicorp.com/agent-inject: "true"
+  vault.hashicorp.com/agent-pre-populate-only: "true"
+  vault.hashicorp.com/agent-init-first: "true"
+  # Giữ nguyên case của tên file (như SPLUNK_HEC_TOKEN, ES_USER), tránh bị đổi thành chữ thường.
+  vault.hashicorp.com/preserve-secret-case: "true"
+  vault.hashicorp.com/role: "myk8s-role"
+  vault.hashicorp.com/agent-inject-secret-SPLUNK_HEC_TOKEN: "secret/data/splunk"
+  vault.hashicorp.com/agent-inject-template-SPLUNK_HEC_TOKEN: |
+    {{- with secret "secret/data/splunk" -}}
+    {{ .Data.data.splunk_HEC_token }}
+    {{- end -}}
+  vault.hashicorp.com/agent-inject-secret-ES_USER: "secret/data/elastic"
+  vault.hashicorp.com/agent-inject-template-ES_USER: |
+    {{- with secret "secret/data/elastic" -}}
+    {{ .Data.data.user }}
+    {{- end -}}
+  vault.hashicorp.com/agent-inject-secret-ES_PASSWORD: "secret/data/elastic"
+  vault.hashicorp.com/agent-inject-template-ES_PASSWORD: |
+    {{- with secret "secret/data/elastic" -}}
+    {{ .Data.data.password }}
+    {{- end -}}
+
+image:
+  # image.repository -- Override default registry and name for Vector's image.
+  repository: docker.io/timberio/vector
+  # image.pullPolicy -- The [pullPolicy](https://kubernetes.io/docs/concepts/containers/images/#image-pull-policy) for
+  # Vector's image.
+  pullPolicy: IfNotPresent
+  # image.pullSecrets -- The [imagePullSecrets](https://kubernetes.io/docs/concepts/containers/images/#specifying-imagepullsecrets-on-a-pod)
+  # to reference for the Vector Pods.
+  pullSecrets: []
+  # image.tag -- The tag to use for Vector's image.
+  # @default -- Derived from the Chart's appVersion.
+  tag: ""
+  # image.sha -- The SHA to use for Vector's image.
+  sha: ""
+  # image.base -- The base distribution to use for vector. If set, then the base in appVersion will be replaced with this base alongside the version.
+  # For example: with a `base` of `debian` `0.38.0-distroless-libc` becomes `0.38.0-debian`
+  # dùng debian do vector-distroless-libc không có journalctl
+  base: "debian"
+
+# Nếu Agent chỉ gửi log ra ngoài thì set false, không cần Service để nhận traffic vào.
+service:
+  enabled: true
+  type: ClusterIP
+  ports:
+    - name: trivy-webhook
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+serviceHeadless:
+  enabled: false
+
+# Giới hạn tài nguyên cho Pod Vector.
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 100m
+    memory: 128Mi
+
+# Mount đường dẫn log của journald trên host vào container để Vector đọc log từ đó.
+extraVolumes:
+  - name: journal-log
+    hostPath:
+      # Có thể là /var/log/journal hoặc /run/log/journal, tùy thuộc vào cấu hình hệ thống.
+      # Chạy 1 trong 2 lệnh sau trên host để: 
+      # ls -la /var/log/journal /run/log/journal
+      # journalctl --header | grep "File path"
+      path: /var/log/journal
+
+  - name: elasticsearch-ca
+    secret:
+      secretName: elasticsearch-ca
+
+
+# Gắn các hostPath trên vào container ở các đường dẫn tương ứng.
+# Điều này cho phép Vector đọc file journal từ đúng vị trí như trên host.
+extraVolumeMounts:
+  - name: journal-log
+    mountPath: /var/log/journal
+    readOnly: true
+
+  - name: elasticsearch-ca
+    mountPath: /etc/vector/certs
+    readOnly: true
+
+customConfig:
+  data_dir: /vector-data-dir
+
+  # Các file SPLUNK_HEC_TOKEN, ES_USER và ES_PASSWORD do Vault Agent Injector tạo.
+  secret:
+    my_secrets:
+      type: directory
+      path: /vault/secrets
+      # Không nhận newline do template secret sinh ra.
+      remove_trailing_whitespace: true
+
+  sources:
+    k8s_pod_logs:
+      type: kubernetes_logs
+      # chỉ thu log của những pod cần thiết (etcd, kube-apiserver, eventrouter)
+      # "**/<namespace>_<pod_name>/**/*.log"
+      # hoặc "**/<namespace>_<pod_name>-<pod_uid>/<container_name>/*.log"
+      include_paths_glob_patterns:
+      - "**/kube-system_etcd-*/**/*.log"
+      - "**/kube-system_kube-apiserver-*/**/*.log"
+      - "**/kube-system_eventrouter-*/**/*.log"
+      # nếu chỉ muốn lấy alert của falco (container falco trong pod falco)
+      #- "**/falco_falco-*/falco/*.log"
+      # nếu muốn lấy log của tất cả các container trong pod falco
+      - "**/falco_falco-*/**/*.log"
+      - "**/falco_falco-k8s-metacollector-*/**/*.log"
+      # log của các pod trivy
+      - "**/trivy_trivy-*/**/*.log"
+
+    journal_logs:
+      type: journald
+      # tùy vào path ở trên       
+      journal_directory: "/var/log/journal"
+      include_matches:
+        # Chạy lệnh sau để liệt kê: journalctl -F SYSLOG_IDENTIFIER
+        SYSLOG_IDENTIFIER:
+          - sshd
+          - sh
+          - sudo
+          - su
+      # Chạy lệnh sau để liệt kê: systemctl list-units --type=service --all 
+        _SYSTEMD_UNIT:
+          - ssh.service
+          # log của container runtime và kubelet khá nhiễu
+          #- kubelet.service
+          # Tùy thuộc vào container runtime đang dùng trên node
+          #- docker.service
+          #- cri-docker.service
+          #- containerd.service
+
+          #- sshd
+          #- auditd
+          #- firewalld
+
+        # Kernel logs
+        _TRANSPORT:
+          - kernel
+
+    trivy_webhook:
+      type: http_server
+      address: 0.0.0.0:8080
+      path: /trivy
+      method: POST
+      decoding:
+        codec: json
+
+  transforms:
+    # Chia nhánh log bằng Route
+    log_router:
+      type: route
+      inputs:
+        - k8s_pod_logs
+      route:
+        # Nếu tên pod bắt đầu bằng "eventrouter", đưa vào luồng eventrouter_stream
+        eventrouter_stream: 'starts_with(string!(.kubernetes.pod_name), "eventrouter")'
+        # Tất cả các log còn lại sẽ tự động chui vào luồng mặc định có tên là: log_router._unmatched
+
+    # Xử lý eventrouter
+    process_eventrouter:
+      type: remap
+      inputs:
+        # Lấy đầu vào từ nhánh rẽ ở trên
+        - log_router.eventrouter_stream 
+      # •	Các sự kiện (events) của Kubernetes được ghi vào luồng stdout dưới dạng JSON.
+      # •	Các log nội bộ của ứng dụng eventrouter được ghi vào luồng stderr (cũng có cấu trúc JSON).
+      # Ta cần xử lý vấn đề này 
+      source: |
+        container_name = string!(.kubernetes.container_name)
+        
+        .parsed_data = parse_json!(.message)
+        .log = .message  
+        
+        log_stream = string!(.stream)
+
+        # ----------------------------------------------------
+        # 1. NẾU LÀ K8S EVENTS (STDOUT)
+        # ----------------------------------------------------
+        if log_stream == "stdout" {
+            .splunk_sourcetype = "events"
+            .es_sourcetype = "kube:events"
+
+            # --- A. BỘ LỌC WARNING ---
+            event_type = string(.parsed_data.event.type) ?? string(.parsed_data.type) ?? "unknown"
+            if event_type != "Warning" {
+                abort 
+            }
+
+            # --- B. ĐIỀU CHỈNH LẠI HOST_KEY (NODE_NAME) ---
+            # Trích xuất tên Node thực sự phát sinh lỗi từ trong ruột K8s Event
+            actual_host = string(.parsed_data.event.source.host) ?? string(.parsed_data.source.host) ?? null
+            
+            if actual_host != null {
+                # Nếu event có chứa tên Node, gán nó làm host
+                .node_name = actual_host
+            } else {
+                # Nếu event thuộc về toàn cụm (Cluster-level) không nằm trên Node cụ thể (vd: FailedScheduling, ScalingReplicaSet/SuccessfulRescale, ...),
+                # ta gán tên Cluster để không bị nhầm lẫn với Node của eventrouter.
+                .node_name = "minikube-cluster" 
+            }
+
+        # ----------------------------------------------------
+        # 2. NẾU LÀ LOG LỖI NỘI BỘ CỦA EVENTROUTER (STDERR)
+        # ----------------------------------------------------
+        } else if log_stream == "stderr" {
+            .splunk_sourcetype = "container:" + container_name
+            .es_sourcetype = "kube:container:" + container_name
+            
+            # Với log lỗi của chính ứng dụng eventrouter, 
+            # ta vẫn lấy Node nơi eventrouter đang chạy.
+            .node_name = string!(.kubernetes.pod_node_name)
+        }
+
+        # Xóa đi vì đã phân loại ở trên
+        del(.stream)
+        # Xóa vì đã xử lý
+        del(.message) 
+
+    # Xử lý các pod log còn lại (không phải eventrouter)
+    process_normal_pods:
+      type: remap
+      inputs:
+        - log_router._unmatched
+      source: |
+        container_name = string!(.kubernetes.container_name)
+        .node_name = string!(.kubernetes.pod_node_name)
+
+        # Tạm gán sourcetype mặc định cho tất cả log
+        .splunk_sourcetype = "container:" + container_name
+        .es_sourcetype = "kube:container:" + container_name
+
+        # Nếu là log từ container etcd
+        if .kubernetes.container_name == "etcd" {
+          # Lấy ra log level (thường là .parsed_data.level)
+          level = string(.parsed_data.level) ?? "info"
+
+          # Chỉ giữ lại mức WARNING, ERROR, FATAL/PANIC
+          # Bỏ qua hoàn toàn mức INFO và DEBUG (giúp lọc sạch compaction, hash, heartbeat rác)
+          if level == "info" || level == "debug" {
+            abort
+          }
+        }
+
+        # ==========================================
+        # MULTI-FORMAT PARSING (JSON -> Klog -> Text)
+        # ==========================================
+        
+        # 1. Thử parse dạng JSON trước
+        parsed_json, err_json = parse_json(.message)
+        
+        if err_json == null {
+            # NHÉT DỮ LIỆU ĐÃ PARSE VÀO TRƯỜNG MỚI TÊN LÀ 'parsed_data'
+            .parsed_data = parsed_json
+            # LUÔN LUÔN GIỮ NGUYÊN NỘI DUNG GỐC LÀ STRING Ở TRƯỜNG 'log'
+            .log = .message
+            .log_format = "json"
+            
+            # --- PHÂN LOẠI FALCO ---
+            log_stream = string!(.stream)
+
+            if container_name == "falco" {
+
+                # Falco security alerts -> stdout
+                if log_stream == "stdout" {
+                    .splunk_sourcetype = "falco:alert"
+                    .es_sourcetype = "kube:falco:alert"
+                    # Set timestamp là thời gian alert, không phải thời gian log được ghi ra stdout
+                    .timestamp = parse_timestamp!(.parsed_data.time, format: "%Y-%m-%dT%H:%M:%S%.fZ")
+
+                # Falco lifecycle/error logs -> stderr
+                } else if log_stream == "stderr" {
+                    .splunk_sourcetype = "container:falco"
+                    .es_sourcetype = "kube:container:falco"
+                }
+            }
+
+        } else {
+            # 2. Thử parse dạng KLOG (chủ yếu là của container kube-apiserver,..)
+            parsed_klog, err_klog = parse_klog(.message)
+            
+            if err_klog == null {
+                # TƯƠNG TỰ VỚI KLOG 
+                .parsed_data = parsed_klog
+                .log = .message
+                .log_format = "klog"
+                          
+            } else {
+                # 3. Giữ nguyên log dạng Plain Text
+                .log = .message
+                .log_format = "plain_text"                
+            }
+        }
+
+        del(.message) 
+
+    process_for_elasticsearch_only:
+      type: remap
+      inputs:
+        - process_normal_pods
+      source: |
+        # do container falcoctl-artifact-follow và falcoctl-artifact-install 
+        # dùng format: 2026-10-07 02:32:51
+        # Chuẩn hóa timestamp dạng "YYYY-MM-DD HH:mm:ss" của falcoctl.
+        # thành ví dụ như sau: 2026-10-09T06:37:28.470603Z 
+        # sử dụng parse_timestamp() của vector
+
+        container_name = string(.kubernetes.container_name) ?? ""
+
+        if (contains(container_name, "falcoctl") && exists(.parsed_data.timestamp)) {
+          
+          raw_timestamp, string_err = string(.parsed_data.timestamp)
+
+          if string_err == null && contains(raw_timestamp, " ") {
+            parsed_timestamp, parse_err = parse_timestamp(
+              raw_timestamp,
+              format: "%Y-%m-%d %H:%M:%S"
+            )
+
+            if parse_err == null {
+              .parsed_data.timestamp = parsed_timestamp
+            } else {
+              .parsed_data.timestamp_raw = raw_timestamp
+              del(.parsed_data.timestamp)
+            }
+          }
+        }
+
+    process_journal:
+      type: remap
+      inputs:
+        - journal_logs
+      source: |
+        #.splunk_sourcetype = "journald:" + string!(._SYSTEMD_UNIT)
+        .splunk_sourcetype = "linux:journald" 
+        .es_sourcetype = "kube:journald"
+        .node_name = .host
+
+    process_trivy_report:
+      type: remap
+      inputs:
+        - trivy_webhook
+      source: |
+        .splunk_sourcetype = "trivy:report"
+        .es_sourcetype = "kube:trivy:report"
+        #.received_at = now()
+  
+  sinks:
+    my_splunk_hec:
+      type: splunk_hec_logs
+      inputs:
+        # Nhận dữ liệu từ transform hoặc source
+        - process_eventrouter
+        - process_normal_pods
+        - process_journal
+        - process_trivy_report
+
+      compression: gzip
+
+      request:
+        # Thời gian chờ ban đầu trước khi retry request lỗi
+        retry_initial_backoff_secs: 1
+        # Thời gian chờ tối đa giữa các lần retry
+        retry_max_duration_secs: 30
+        # Thời gian tối đa chờ một request trước khi timeout
+        timeout_secs: 180
+
+      batch:
+        # khoảng 2MB
+        max_bytes: 2097152
+
+      buffer:
+        type: disk
+        # 1GB
+        max_size: 1048576000 
+
+      default_token: SECRET[my_secrets.SPLUNK_HEC_TOKEN]
+      endpoint: "https://192.168.139.223:8088"
+
+      sourcetype: 'kube:{{ "{{ .splunk_sourcetype }}" }}'
+
+      index: "k8s-log"
+      # Bỏ qua xác thực SSL 
+      tls:
+        verify_certificate: false 
+
+      host_key: "node_name"
+
+      encoding:
+        codec: json
+        # Vector sẽ lược bỏ bớt các trường này khỏi chuỗi JSON payload gửi cho Splunk
+        # không gửi source_type vì đây là source của Vector 
+        # không gửi sourcetype do đã set sourcetype (tại sink) ở trên (lược bỏ cái sourcetype cũ đã tạo)
+        # không gửi splunk_sourcetype vì đã set splunk_sourcetype (tại sink) ở trên (lược bỏ cái splunk_sourcetype cũ đã tạo)
+        # không gửi es_sourcetype vì của elasticsearch
+        # không gửi node_name vì đã set host_key (lược bỏ cái node_name cũ đã tạo)
+        # không gửi host vì đã set host_key (lược bỏ cái host cũ đã tạo)
+        except_fields: ["source_type", "splunk_sourcetype", "es_sourcetype", "node_name", "host"]
+
+    my_elasticsearch_sink:
+      type: elasticsearch
+      inputs:
+        # Nhận dữ liệu từ transform hoặc source
+        - process_eventrouter
+        - process_for_elasticsearch_only
+        #- process_normal_pods
+        - process_journal
+
+        # Chưa transform cho elasticsearch, chỉ gửi thẳng log từ các source
+        #- journal_logs
+        #- k8s_pod_logs
+
+        - process_trivy_report
+
+      compression: gzip
+
+      mode: data_stream	
+      data_stream:
+        type: "logs"
+        dataset: "kubernetes.logs"
+        namespace: "default"
+
+      batch:
+        # Khoảng 256 KB
+        max_bytes: 256000 
+        max_events: 100
+        timeout_secs: 1
+
+      distribution:
+        # Thời gian chờ ban đầu để thử khôi phục endpoint unhealthy
+        retry_initial_backoff_secs: 1
+        # Thời gian chờ tối đa giữa các lần thử khôi phục endpoint
+        retry_max_duration_secs: 30
+
+      request:
+        # Thời gian tối đa chờ một request trước khi timeout
+        timeout_secs: 180
+
+      buffer:
+        type: disk
+        # 1GB
+        max_size: 1048576000      
+
+      endpoints:
+        - https://54.255.236.202:9200
+
+      tls:
+        ca_file: /etc/vector/certs/certificate_authority.crt
+        # để verify host phải tạo lại chứng chỉ trên máy chủ Elasticsearch và đưa Public IP (hoặc domain)
+        # vào danh sách SAN (Subject Alternative Name) của chứng chỉ mới.
+        verify_hostname: false
+      
+      # SỬ DỤNG BIẾN MÔI TRƯỜNG TỪ SECRET 
+      auth:
+        strategy: basic
+        user: SECRET[my_secrets.ES_USER]
+        password: SECRET[my_secrets.ES_PASSWORD]
+
+      encoding:
+        except_fields: ["source_type","splunk_sourcetype","node_name","host"]

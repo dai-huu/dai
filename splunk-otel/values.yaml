@@ -1,0 +1,283 @@
+# Tên cluster Kubernetes, được thêm vào field k8s.cluster.name
+clusterName: minikube-cluster
+
+# Cấu hình gửi log tới Splunk Enterprise qua HEC.
+splunkPlatform:
+  # Thay bằng địa chỉ HEC thật của Splunk Enterprise.
+  endpoint: "https://192.168.139.223:8088/services/collector"
+  # Thay bằng token HEC thật.
+  token: "c10c76cd-3223-4d98-965d-88f24ef5e19d"
+  insecureSkipVerify: true
+  index: "k8s-log"
+
+  logsEnabled: true
+  metricsEnabled: false
+  tracesEnabled: false
+
+# Chỉ thu log, Kubernetes Events và Kubernetes objects.
+agent:
+  # Chạy collector dạng agent trên các node Kubernetes.
+  enabled: true
+
+  # Không tạo Service vì không nhận dữ liệu OTLP từ ứng dụng bên ngoài.
+  service:
+    enabled: false
+
+  # Tắt việc scrape metrics của các thành phần control plane Kubernetes.
+  controlPlaneMetrics:
+    apiserver:
+      enabled: false
+    controllerManager:
+      enabled: false
+    coredns:
+      enabled: false
+    proxy:
+      enabled: false
+    scheduler:
+      enabled: false
+
+# Không cần các port nhận metrics/traces vì chỉ gửi log
+  ports:
+    otlp: null
+    otlp-http: null
+    zipkin: null
+    jaeger-thrift: null
+    jaeger-grpc: null
+    opampforwarder: null
+
+  resources:
+    requests:
+      cpu: 50m
+      memory: 150Mi 
+    limits:
+      cpu: 250m    
+      memory: 450Mi 
+
+  # Mount thư mục audit log từ filesystem của mỗi node vào Pod collector.
+  # hostPath.path là đường dẫn thật trên node, phải trùng với volume audit-log
+  # trong kube-apiserver.yaml.
+  extraVolumes:
+    - name: kubernetes-audit-log
+      hostPath:
+        path: /var/log/kubernetes/audit
+        type: DirectoryOrCreate
+
+  # mountPath là đường dẫn mà filelog receiver nhìn thấy bên trong Pod collector.
+  # Hai đường dẫn này phải khớp với logsCollection.extraFileLogs.include bên dưới.
+  extraVolumeMounts:
+    - name: kubernetes-audit-log
+      mountPath: /var/log/kubernetes/audit
+      readOnly: true
+
+logsCollection:
+  # Thu thập log container.
+  containers:
+    enabled: true
+
+  # Thu thập log system qua journald.
+  journald:
+    enabled: true
+    # Có thể là /var/log/journal hoặc /run/log/journal, tùy thuộc vào hệ thống.
+    # Chạy 1 trong 2 lệnh sau trên host để test: 
+    # ls -la /var/log/journal /run/log/journal
+    # journalctl --header | grep "File path"
+    directory: /var/log/journal
+    # Chỉ định index Splunk để gửi log systemd. Nếu không chỉ định, Splunk sẽ dùng index ở trong splunkPlatform ở trên.
+    # index: "k8s-events"
+    
+    # Chỉ định danh sách các service systemd (units) mà cần thu thập log
+    # liệt kê bằng lệnh: systemctl list-units --type=service --all 
+    units:
+      # - name: kubelet
+      #   priority: info
+      - name: ssh
+        priority: info
+      # - name: docker
+      #   priority: info
+      # - name: containerd
+      #   priority: info
+    #   # (nếu có) 
+    #   #- name: auditd
+    #   #  priority: info
+
+  # Thu thập file audit log do kube-apiserver ghi trực tiếp trên node.
+  # Đường dẫn trong include là đường dẫn bên trong Pod collector sau khi mount.
+  extraFileLogs:
+    file_log/audit-log:
+      # Đọc file audit log với định dạng JSON từng dòng.
+      include: [/var/log/kubernetes/audit/audit.log]
+      # Đọc cả nội dung hiện có khi chưa có checkpoint; các lần sau tiếp tục từ checkpoint.
+      start_at: beginning
+      # Gắn đường dẫn file vào metadata của mỗi bản ghi log.
+      include_file_path: true
+      # Không thêm riêng tên file vì đường dẫn đầy đủ đã được giữ lại.
+      include_file_name: false
+      resource:
+        # Giá trị source giúp xác định nguồn log trong Splunk.
+        com.splunk.source: /var/log/kubernetes/audit/audit.log
+        # Lấy tên node từ biến môi trường do chart cung cấp cho agent.
+        host.name: 'EXPR(env("K8S_NODE_NAME"))'
+        # Sourcetype để Splunk nhận diện đây là audit log của kube-apiserver.
+        com.splunk.sourcetype: kube:apiserver-audit
+
+# Thu thập Events & Giám sát thay đổi trạng thái (Cluster Receiver)
+clusterReceiver:
+  enabled: true
+  
+  resources:
+    requests:
+      cpu: 20m
+      memory: 80Mi
+    limits:
+      cpu: 100m
+      memory: 200Mi
+
+  # Kích hoạt thu thập Kubernetes Events (Ví dụ: Pod khởi động thất bại, ImagePullBackOff, CrashLoopBackOff, Lỗi mount volume).
+  eventsEnabled: true
+
+#   # Giám sát sự thay đổi trạng thái của các Kubernetes objects.
+#   k8sObjects:
+    
+#     # --- 1. Core Kubernetes workload resources ---
+#     - name: pods
+#       mode: watch
+#     - name: nodes
+#       mode: watch
+#     - name: namespaces
+#       mode: watch
+#     - name: services
+#       mode: watch
+#     - name: serviceaccounts
+#       mode: watch
+#     - name: deployments
+#       mode: watch
+#       group: apps
+#     - name: replicasets
+#       mode: watch
+#       group: apps
+#     - name: daemonsets
+#       mode: watch
+#       group: apps
+#     - name: statefulsets
+#       mode: watch
+#       group: apps
+#     - name: jobs
+#       mode: watch
+#       group: batch
+#     - name: cronjobs
+#       mode: watch
+#       group: batch
+
+#     # --- 2. RBAC resources ---
+#     - name: roles
+#       mode: watch
+#       group: rbac.authorization.k8s.io
+#     - name: rolebindings
+#       mode: watch
+#       group: rbac.authorization.k8s.io
+#     - name: clusterroles
+#       mode: watch
+#       group: rbac.authorization.k8s.io
+#     - name: clusterrolebindings
+#       mode: watch
+#       group: rbac.authorization.k8s.io
+
+#     # --- 3. Storage resources ---
+#     - name: storageclasses
+#       mode: watch
+#       group: storage.k8s.io
+#     - name: persistentvolumes
+#       mode: watch
+#     - name: persistentvolumeclaims
+#       mode: watch
+
+#     # --- 4. Networking resources ---
+#     - name: ingresses
+#       mode: watch
+#       group: networking.k8s.io
+#     - name: networkpolicies
+#       mode: watch
+#       group: networking.k8s.io
+
+#     # --- 5. Autoscaling resources ---
+#     - name: horizontalpodautoscalers
+#       mode: watch
+#       group: autoscaling
+
+#     # --- 6. Policy resources ---
+#     - name: poddisruptionbudgets
+#       mode: watch
+#       group: policy
+
+#     # --- 7. API extensions resources ---
+#     - name: customresourcedefinitions
+#       mode: watch
+#       group: apiextensions.k8s.io
+
+# rbac:
+#   # Tạo các tài nguyên RBAC cần thiết cho OpenTelemetry Collector.
+#   # Khi đặt là true, Helm chart sẽ tạo ClusterRole và ClusterRoleBinding để
+#   # Collector có thể đọc và theo dõi các tài nguyên Kubernetes trong toàn cụm.
+#   create: true
+#   # Các quy tắc bổ sung được gộp vào ClusterRole của Collector.
+#   # Danh sách này phải bao phủ các tài nguyên đã khai báo trong
+#   # clusterReceiver.k8sObjects; nếu thiếu quyền, receiver sẽ không thể watch
+#   # tài nguyên và log event/thay đổi trạng thái tương ứng sẽ không được gửi đi.
+#   customRules:
+#     # Chỉ cấp quyền quan sát, không cấp quyền thay đổi tài nguyên.
+#     # - get: đọc một tài nguyên cụ thể.
+#     # - list: lấy danh sách tài nguyên ban đầu khi Collector khởi động.
+#     # - watch: nhận các sự kiện tạo, sửa và xóa theo thời gian thực.
+#     # Không sử dụng create/update/patch/delete để giảm quyền hạn của Collector
+
+#     - apiGroups: 
+#     # Dành cho: pods, nodes, namespaces, services, serviceaccounts, pv, pvc
+#         - ""     
+#         # Dành cho: deployments, replicasets, daemonsets, statefulsets                    
+#         - "apps"        
+#         # Dành cho: jobs, cronjobs             
+#         - "batch"
+#         # Dành cho: roles, rolebindings, clusterroles, clusterrolebindings                    
+#         - "rbac.authorization.k8s.io"
+#         # Dành cho: storageclasses 
+#         - "storage.k8s.io"
+#         # Dành cho: ingresses, networkpolicies           
+#         - "networking.k8s.io" 
+#         # Dành cho: horizontalpodautoscalers       
+#         - "autoscaling"
+#         # Dành cho: poddisruptionbudgets              
+#         - "policy"
+#         # Dành cho: customresourcedefinitions                   
+#         - "apiextensions.k8s.io"     
+#       resources: 
+#         - pods
+#         - nodes
+#         - namespaces
+#         - services
+#         - serviceaccounts
+#         - deployments
+#         - replicasets
+#         - daemonsets
+#         - statefulsets
+#         - jobs
+#         - cronjobs
+#         - roles
+#         - rolebindings
+#         - clusterroles
+#         - clusterrolebindings
+#         - storageclasses
+#         - persistentvolumes
+#         - persistentvolumeclaims
+#         - ingresses
+#         - networkpolicies
+#         - horizontalpodautoscalers
+#         - poddisruptionbudgets
+#         - customresourcedefinitions
+#       verbs: 
+#         - "get"
+#         - "list"
+#         - "watch"
+
+featureGates:
+  useControlPlaneMetricsHistogramData: false
+  enableEKSApiServerMetrics: false   

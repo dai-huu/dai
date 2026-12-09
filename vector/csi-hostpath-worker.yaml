@@ -1,0 +1,10 @@
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: csi-hostpath-worker
+provisioner: hostpath.csi.k8s.io
+reclaimPolicy: Delete
+# WaitForFirstConsumer: chờ đến khi có Pod sử dụng PVC rồi mới gắn/cấp phát PV, 
+# để Kubernetes cân nhắc vị trí của Pod và các ràng buộc topology như zone.
+# Thường phù hợp hơn với storage gắn với vùng hoặc node.
+volumeBindingMode: WaitForFirstConsumer

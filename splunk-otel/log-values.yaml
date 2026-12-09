@@ -1,0 +1,23 @@
+# Tên cluster Kubernetes, được thêm vào field k8s.cluster.name
+clusterName: minikube-cluster
+
+# Cấu hình gửi log tới Splunk Enterprise qua HEC.
+splunkPlatform:
+  # Thay bằng địa chỉ HEC thật của Splunk Enterprise.
+  endpoint: "https://192.168.139.223:8088/services/collector"
+  # Thay bằng token HEC thật.
+  token: "c10c76cd-3223-4d98-965d-88f24ef5e19d"
+  insecureSkipVerify: true
+  index: "k8s-log"
+
+agent:
+  # Chạy collector dạng agent trên các node Kubernetes.
+  enabled: true
+
+logsCollection:
+  # Thu thập log container.
+  containers:
+    enabled: true
+
+clusterReceiver:
+  enabled: false

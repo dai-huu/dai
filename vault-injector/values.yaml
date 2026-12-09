@@ -1,0 +1,11 @@
+# helm install vault hashicorp/vault -n vault -f values.yaml --version 0.34.1
+
+global:
+  # URL mà injector và Vault Agent sẽ gọi tới
+  externalVaultAddr: "http://192.168.139.223:8200"
+
+  # Đặt true nếu Vault Server bên ngoài chạy HTTP không mã hóa.
+  tlsDisable: true
+
+server:
+  enabled: false
