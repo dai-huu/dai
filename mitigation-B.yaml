@@ -1,0 +1,24 @@
+# B: từ chối các owner reference không phải là object name (nên bắt đầu với Audit/Warn)
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: restrict-ownerreference-names
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - {apiGroups: ["*"], apiVersions: ["*"], operations: ["CREATE","UPDATE"], resources: ["*"]}
+  validations:
+  - expression: >-
+      !has(object.metadata) || !has(object.metadata.ownerReferences) ||
+      object.metadata.ownerReferences.all(o,
+        !o.name.contains('/') && !o.name.contains('%') && o.name != '.' && o.name != '..')
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: restrict-ownerreference-names-binding
+spec:
+  policyName: restrict-ownerreference-names
+  #validationActions: [Audit, Warn] # Đổi thành [Deny] sau khi chạy thử ổn định
+  validationActions: [Deny]

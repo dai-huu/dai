@@ -1,0 +1,66 @@
+# kubectl apply -f gc-lab-token-capture.yaml
+
+# Lấy IP băng lệnh:
+# kubectl get pod capture -n gc-lab -o jsonpath='{.status.podIP}'
+# kubectl get pod -n gc-lab -o wide
+
+# Tạo giả lập 1 user
+# Bước 1: Tạo bộ quyền tenant-role trước (cái mà RoleBinding sẽ trỏ tới)
+# kubectl -n gc-lab create role tenant-role --verb=get,list,watch,create,update,patch,delete --resource=pods,services,configmaps
+
+# Bước 2: Tạo ServiceAccount
+# kubectl -n gc-lab create serviceaccount tenant-sa
+
+# Bước 3: Gắn bộ quyền ở Bước 1 cho ServiceAccount ở Bước 2
+# kubectl -n gc-lab create rolebinding tenant-sa-binding --role=tenant-role --serviceaccount=gc-lab:tenant-sa
+
+# Bước 4: Lấy Token để sử dụng
+# kubectl -n gc-lab create token tenant-sa
+#eyJhbGciOiJSUzI1NiIsImtpZCI6IkN4MzBNRDhCNHFvQ05lNGxwcDJvdV9tcXdxUFhkWHJLN3d5cTVyM3lNVmsifQ.eyJhdWQiOlsiaHR0cHM6Ly9rdWJlcm5ldGVzLmRlZmF1bHQuc3ZjLmNsdXN0ZXIubG9jYWwiXSwiZXhwIjoxNzk2OTY1Mzg5LCJpYXQiOjE3OTY5NjE3ODksImlzcyI6Imh0dHBzOi8va3ViZXJuZXRlcy5kZWZhdWx0LnN2Yy5jbHVzdGVyLmxvY2FsIiwianRpIjoiOTZjMmM2MGUtZjk2My00ZTg3LTk4NWQtZGM0ZDkwMDNlYTgxIiwia3ViZXJuZXRlcy5pbyI6eyJuYW1lc3BhY2UiOiJnYy1sYWIiLCJzZXJ2aWNlYWNjb3VudCI6eyJuYW1lIjoidGVuYW50LXNhIiwidWlkIjoiMzk1ZWY5NTMtNzRiYi00MjUxLWJmODUtZWEwMDhlNWYzZmZjIn19LCJuYmYiOjE3OTY5NjE3ODksInN1YiI6InN5c3RlbTpzZXJ2aWNlYWNjb3VudDpnYy1sYWI6dGVuYW50LXNhIn0.yLKLStM3hTxHIsCR1tHsShTe5I6243EAYs-1zZEm6NIQk_m8GD_fpHq2A2ClTrBFQ1jvZFFCcOXLWj6qtzi6Bnm4yoFvGAUDoorqxPSAF7WcZwpBEahSqH2BOBMUgShogoC-4e-PFkxvStv_3WBJrPoNJG0VTnYY7pp8kV8_C_fV96_4aEET7pBn2lnIYLENCUPgtqhQqW4Tq1kpAw_hFwA926w7XzBakiLlFdLZoVNzWSWTLcClX_I_MmtUdNpXAOgBX-FwrkfCrLn_rPV3Q-j5S6cf0ycD1p8ymKx-FCqvEEEPeELeDnYs8XXUpV8p_A2TC_I6bl4eRlrQ9KMyOA
+
+# Kiểm tra nhanh: 
+# Sau khi chạy đủ 4 lệnh, chạy 
+# kubectl auth can-i create configmaps --as=system:serviceaccount:gc-lab:tenant-sa -n gc-lab 
+# sẽ trả về yes, 
+# còn kiểm tra 
+# kubectl auth can-i get secrets --as=system:serviceaccount:gc-lab:tenant-sa -A 
+# sẽ trả về no.
+
+
+# SERVER=$(kubectl config view --minify -o jsonpath='{.clusters[0].cluster.server}')
+# TENANT_TOKEN=$(kubectl -n gc-lab create token tenant-sa)
+
+# kubectl --kubeconfig=/dev/null --server="$SERVER" --insecure-skip-tls-verify=true --token="$TENANT_TOKEN" get secrets -A
+# kubectl --token="$TENANT_TOKEN" get secrets -A 
+
+apiVersion: v1
+kind: Pod
+metadata:
+  name: capture
+  namespace: gc-lab
+  labels:
+    app: gc-lab-capture
+spec:
+  containers:
+    - name: listener
+      image: python:3.12-alpine
+      ports:
+        - containerPort: 8080
+      command: ["python3", "-u", "-c"]
+      args:
+        - |
+          from http.server import HTTPServer, BaseHTTPRequestHandler
+          class Handler(BaseHTTPRequestHandler):
+              def do_GET(self):
+                print("--- Thông tin ---", flush=True)
+                print(self.requestline, flush=True)
+                print(self.headers, flush=True)
+                
+                self.send_response(200)
+                self.end_headers()
+              
+              # Hỗ trợ luôn nếu client chuyển hướng bằng POST
+              do_POST = do_GET
+
+          print("Dang cho goi tin o cong 8080...", flush=True)
+          HTTPServer(("0.0.0.0", 8080), Handler).serve_forever()

@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: moi-nhu
+  namespace: gc-lab
+  ownerReferences:
+    - apiVersion: v1
+      kind: ConfigMap
+      name: "../pods/attacker:8080/proxy/"
+      uid: "11111111-1111-1111-1111-111111111111"
+data:
+  note: "test-lab"
