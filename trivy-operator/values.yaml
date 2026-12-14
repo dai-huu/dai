@@ -32,7 +32,7 @@ operator:
   # Thoi gian toi da cho mot scan Job.
   scanJobTimeout: "5m"
   # -- the flag to enable cluster sbom cache generation
-  clusterSbomCacheEnabled: true
+  clusterSbomCacheEnabled: false
   # Thời gian xóa report trong Kubernetes. "" = không xóa report.
   scannerReportTTL: "24h"
   # -- cacheReportTTL the flag to set how long a cluster sbom report should exist. "" means that the cacheReportTTL feature is disabled

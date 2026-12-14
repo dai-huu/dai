@@ -463,7 +463,7 @@ customConfig:
         max_size: 1048576000      
 
       endpoints:
-        - https://54.255.236.202:9200
+        - https://192.168.139.223:9200
 
       tls:
         ca_file: /etc/vector/certs/certificate_authority.crt
