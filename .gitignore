@@ -27,3 +27,7 @@ elasticsearch-ca.crt
 falco-driver-loader.json
 vector/certificate_authority.crt
 examples/exposed-secrets/nginx-secret-demo.tar
+falcoctl/falcoctl
+falcoctl/LICENSE
+falcoctl/README.md
+falcoctl/my-github-token.txt
