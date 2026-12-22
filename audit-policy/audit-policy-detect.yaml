@@ -1,0 +1,478 @@
+apiVersion: audit.k8s.io/v1
+kind: Policy
+
+# =============================================================================
+# KUBERNETES AUDIT POLICY - PORTABLE BASELINE
+# =============================================================================
+#
+# Mục tiêu:
+#   - Dùng được cho nhiều Kubernetes cluster khác nhau.
+#   - Không hard-code tên node, tên CNI, tên DNS deployment, tên metrics server...
+#     (chỉ dùng các identity hệ thống chuẩn của Kubernetes ở rule Lease)
+#   - Cắt những loại noise có tính chất chung của Kubernetes.
+#   - Giữ lại security-relevant activity ở Metadata.
+#   - Tăng mức audit cho RBAC thay đổi quyền và thay đổi workload/admission.
+#
+# QUAN TRỌNG:
+#   Kubernetes đánh giá rules từ trên xuống dưới.
+#   Rule đầu tiên match request sẽ quyết định audit level.
+#
+# =============================================================================
+
+#
+# =============================================================================
+# DANH SÁCH ELASTIC DETECTION RULES (số dùng trong các comment "(rule ...)")
+# Nguồn: https://github.com/elastic/detection-rules/tree/main/rules/integrations/kubernetes
+# Số được đánh theo thứ tự tên file; không phải ID chính thức của Elastic.
+# =============================================================================
+#
+#   1. credential_access_azure_arc_proxy_secret_configmap_access
+#   2. credential_access_get_secrets_access
+#   3. credential_access_kubernetes_multiple_secret_retrieval_burst
+#   4. credential_access_kubernetes_pod_exec_cloud_instance_metadata
+#   5. credential_access_kubernetes_pod_exec_sensitive_file_access
+#   6. credential_access_kubernetes_secret_access_scripting_http_clients
+#   7. credential_access_kubernetes_secrets_list_cluster_and_sensitive_namespaces
+#   8. credential_access_kubernetes_service_account_token_created_via_tokenrequest
+#   9. defense_evasion_events_deleted
+#  10. discovery_endpoint_permission_enumeration_by_anonymous_user
+#  11. discovery_endpoint_permission_enumeration_by_user_and_srcip
+#  12. discovery_suspicious_self_subject_review
+#  13. execution_anonymous_create_update_patch_pod_request
+#  14. execution_common_debug_or_base_image_pod_creation
+#  15. execution_forbidden_creation_request
+#  16. execution_forbidden_request_from_unsual_user_agent
+#  17. execution_kubernetes_pod_exec_curl_wget_https
+#  18. execution_kubernetes_pod_exec_potential_reverse_shell
+#  19. execution_kubernetes_user_attach_to_pod
+#  20. execution_user_exec_to_pod
+#  21. impact_kubernetes_coredns_or_kube_dns_configuration_modified
+#  22. initial_access_anonymous_request_authorized
+#  23. multiple_alerts_kubernetes_behaviors_by_identity
+#  24. persistence_cluster_admin_rolebinding_created
+#  25. persistence_exposed_service_created_with_type_nodeport
+#  26. persistence_kubernetes_admission_webhook_created_or_modified
+#  27. persistence_kubernetes_client_certificate_signing_request_created_or_approved
+#  28. persistence_kubernetes_eks_aws_auth_configmap_modified
+#  29. persistence_sensitive_role_creation_or_modification
+#  30. persistence_service_account_bound_to_clusterrole
+#  31. privilege_escalation_api_proxy_to_node
+#  32. privilege_escalation_container_created_with_excessive_linux_capabilities
+#  33. privilege_escalation_kubernetes_api_request_impersonating_privileged_identity
+#  34. privilege_escalation_kubernetes_ephemeral_container_added_to_pod
+#  35. privilege_escalation_pod_created_with_hostipc
+#  36. privilege_escalation_pod_created_with_hostnetwork
+#  37. privilege_escalation_pod_created_with_hostpid
+#  38. privilege_escalation_pod_created_with_sensitive_hostpath_volume
+#  39. privilege_escalation_privileged_pod_created
+#  40. privilege_escalation_role_patch_wildcard_verbs_resources_response
+#  41. privilege_escalation_sensitive_rbac_change_followed_by_workload_modification
+#  42. privilege_escalation_sensitive_workload_modification_by_user_agent
+#  43. privilege_escalation_suspicious_assignment_of_controller_service_account
+#
+# =============================================================================
+
+
+# =============================================================================
+# 1. AUDIT STAGES
+# (rule 19, 20: cần stage ResponseStarted)
+# =============================================================================
+#
+# RequestReceived:
+#   API Server vừa nhận request.
+#   Thường không cần nếu đã giữ ResponseComplete.
+#
+# ResponseStarted:
+#   Chỉ phát sinh cho long-running requests (watch, exec, attach...).
+#   Watch thường rất nhiều nên stage này là nguồn noise lớn.
+#
+# ResponseComplete:
+#   Giữ lại để biết request cuối cùng hoàn thành như thế nào.
+#
+# Panic:
+#   Không omit.
+#   Nếu API server panic trong quá trình xử lý request thì vẫn muốn có audit event.
+#
+# LƯU Ý:
+#   KHÔNG khai báo omitStages ở cấp policy.
+#   Kubernetes cộng gộp (union) omitStages toàn cục với omitStages của rule,
+#   nên rule không thể "bật lại" stage đã bị omit toàn cục.
+#   Vì vậy omitStages được khai báo ở từng rule.
+#
+# =============================================================================
+
+
+# =============================================================================
+# 2. MANAGED FIELDS
+# =============================================================================
+#
+# managedFields thường làm request/response body lớn hơn đáng kể.
+#
+# Với SOC/audit thông thường, phần này thường không cần thiết.
+#
+# Nếu sau này cần forensic rất sâu về field ownership thì có thể bật lại.
+#
+# =============================================================================
+
+omitManagedFields: true
+
+
+rules:
+
+  # ===========================================================================
+  # 3. KUBERNETES EVENTS
+  # (rule 9: cần thao tác delete events)
+  # ===========================================================================
+  #
+  # Events chủ yếu mang tính operational:
+  #
+  #   Scheduled, Pulling, Pulled, Created, Started, Failed, ...
+  #
+  # Chúng không phải audit trail chính của Kubernetes.
+  #
+  # Drop cả core/events và events.k8s.io/events để tránh bỏ sót version API.
+  #
+  # Thao tác delete events được giữ lại để phát hiện hành vi xóa dấu vết.
+  # Nếu SOC không thu Kubernetes Events ở nơi khác thì cân nhắc giữ tất cả.
+  #
+  # ===========================================================================
+
+  # Giữ lại hành vi xóa events (rule 9). Phải đứng TRƯỚC rule drop.
+  - level: Metadata
+    omitStages: ["RequestReceived", "ResponseStarted"]
+    verbs: ["delete", "deletecollection"]
+    resources:
+      - group: ""
+        resources: ["events"]
+      - group: "events.k8s.io"
+        resources: ["events"]
+
+  - level: None
+    resources:
+      - group: ""
+        resources: ["events"]
+      - group: "events.k8s.io"
+        resources: ["events"]
+
+
+  # ===========================================================================
+  # 4. HEALTH / DISCOVERY ENDPOINTS
+  # (không rule nào cần; rule 22 cũng tự loại các health endpoint)
+  # ===========================================================================
+  #
+  # Các endpoint này thường được gọi định kỳ bởi:
+  #
+  #   - probes
+  #   - monitoring
+  #   - load balancer
+  #   - orchestration
+  #
+  # Không có nhiều security value trong audit log.
+  #
+  # ===========================================================================
+
+  - level: None
+    nonResourceURLs:
+      - "/healthz*"
+      - "/readyz*"
+      - "/livez*"
+      - "/version"
+      - "/swagger*"
+      - "/openapi*"
+
+
+  # ===========================================================================
+  # 5. KUBERNETES LEASE
+  # (không rule nào nhắm vào Lease)
+  # ===========================================================================
+  #
+  # Lease thường được dùng cho:
+  #
+  #   - node heartbeat
+  #   - leader election
+  #   - controller coordination
+  #
+  # Các thao tác này có tính chất định kỳ và tạo noise lớn.
+  #
+  # Chỉ drop traffic định kỳ của node và control plane. Người dùng hoặc
+  # identity khác đụng vào Lease, cũng như create/delete, vẫn được audit.
+  #
+  # Nếu có controller ở namespace khác tạo nhiều noise, bổ sung sau khi đo.
+  #
+  # ===========================================================================
+
+  - level: None
+    userGroups:
+      - "system:nodes"
+      - "system:serviceaccounts:kube-system"
+    verbs: ["get", "list", "watch", "update", "patch"]
+    resources:
+      - group: "coordination.k8s.io"
+        resources: ["leases"]
+
+  - level: None
+    users:
+      - "system:apiserver"
+      - "system:kube-controller-manager"
+      - "system:kube-scheduler"
+    verbs: ["get", "list", "watch", "update", "patch"]
+    resources:
+      - group: "coordination.k8s.io"
+        resources: ["leases"]
+
+
+  # ===========================================================================
+  # 6. TRUY CẬP TƯƠNG TÁC: EXEC / ATTACH / PORT-FORWARD / PROXY
+  # (rule 4, 5, 17, 18: requestURI của exec; rule 19: attach;
+  #  rule 20: exec; rule 31: nodes/proxy)
+  # ===========================================================================
+  #
+  # Các detection về:
+  #
+  #   - truy cập Kubernetes/cloud credential từ trong container
+  #   - truy cập file nhạy cảm trên node hoặc workload
+  #   - truy cập cloud instance metadata
+  #
+  # đều cần requestURI của pods/exec. Command của kubectl exec được truyền
+  # trong query string của requestURI; không cần RequestResponse và không nên
+  # ghi response body của phiên stream vào audit log.
+  #
+  # Giữ ResponseStarted để phát hiện phiên đang mở, vì ResponseComplete chỉ
+  # xuất hiện sau khi phiên kết thúc.
+  # Bỏ RequestReceived: chưa có kết quả authorization, và rule 4, 5, 17, 18
+  # không lọc stage nên sẽ sinh thêm cảnh báo trùng.
+  #
+  # Không giới hạn verb: exec qua SPDY là "create", qua WebSocket là "get".
+  #
+  # Nếu monitoring scrape qua nodes/proxy gây nhiều noise, đo rồi lọc riêng
+  # đúng identity đó ở một rule phía trên.
+  #
+  # ===========================================================================
+
+  - level: Metadata
+    omitStages: ["RequestReceived"]
+    resources:
+      - group: ""
+        resources:
+          - "pods/exec"
+          - "pods/attach"
+          - "pods/portforward"
+          - "pods/proxy"
+          - "nodes/proxy"
+
+
+  # ===========================================================================
+  # 7. SECRET
+  # (rule 1, 2, 3, 6, 7: truy cập secrets; rule 8: serviceaccounts/token)
+  # ===========================================================================
+  #
+  # Secret là resource nhạy cảm.
+  #
+  # KHÔNG nên dùng RequestResponse vì audit log có thể chứa:
+  #
+  #   - password
+  #   - token
+  #   - private key
+  #   - credential
+  #
+  # Metadata vẫn cho SOC biết:
+  #
+  #   - ai truy cập
+  #   - verb gì
+  #   - namespace nào
+  #   - secret nào
+  #   - thời gian
+  #
+  # serviceaccounts/token (cấp token) cũng chỉ ghi Metadata, cùng lý do.
+  #
+  # ===========================================================================
+
+  - level: Metadata
+    omitStages: ["RequestReceived", "ResponseStarted"]
+    resources:
+      - group: ""
+        resources: ["secrets", "serviceaccounts/token"]
+
+
+  # ===========================================================================
+  # 8. CONFIGMAP
+  # (rule 1; rule 21: coredns/kube-dns; rule 28: aws-auth)
+  # ===========================================================================
+  #
+  # ConfigMap không nhất thiết sensitive, nhưng nhiều hệ thống vẫn để
+  # configuration quan trọng trong đó.
+  #
+  # Metadata là mức cân bằng tốt:
+  #
+  #   Có audit trail
+  #   Không ghi toàn bộ body
+  #
+  # ===========================================================================
+
+  - level: Metadata
+    omitStages: ["RequestReceived", "ResponseStarted"]
+    resources:
+      - group: ""
+        resources: ["configmaps"]
+
+
+  # ===========================================================================
+  # 9. TOKEN REVIEW
+  # (không rule nào dùng riêng)
+  # ===========================================================================
+  #
+  # TokenReview chứa dữ liệu phục vụ authentication.
+  #
+  # Metadata thường đủ cho audit thông thường và tránh lưu authentication
+  # material trong audit log.
+  #
+  # ===========================================================================
+
+  - level: Metadata
+    omitStages: ["RequestReceived", "ResponseStarted"]
+    resources:
+      - group: "authentication.k8s.io"
+        resources: ["tokenreviews"]
+
+
+  # ===========================================================================
+  # 10. RBAC WRITE - REQUESTRESPONSE
+  # (rule 24, 29, 40: bắt buộc level RequestResponse; rule 30, 41)
+  # ===========================================================================
+  #
+  # Đây là nhóm cực kỳ quan trọng đối với security.
+  #
+  # Các thao tác create, update, patch, delete, deletecollection trên RBAC
+  # object có thể thay đổi quyền của user/service account.
+  #
+  # Giữ RequestResponse để biết chính xác nội dung thay đổi.
+  #
+  # ===========================================================================
+
+  - level: RequestResponse
+    omitStages: ["RequestReceived", "ResponseStarted"]
+    verbs: ["create", "update", "patch", "delete", "deletecollection"]
+    resources:
+      - group: "rbac.authorization.k8s.io"
+        resources:
+          - "roles"
+          - "rolebindings"
+          - "clusterroles"
+          - "clusterrolebindings"
+
+
+  # ===========================================================================
+  # 10B. ANONYMOUS REQUEST - REQUEST
+  # (rule 10: chỉ đếm event có level Request trở lên; liên quan rule 13, 22)
+  # ===========================================================================
+  #
+  # Đặt sau các rule Secret/ConfigMap/token (không bao giờ ghi body) và sau
+  # RBAC write (giữ nguyên RequestResponse).
+  #
+  # ===========================================================================
+
+  - level: Request
+    omitStages: ["RequestReceived", "ResponseStarted"]
+    userGroups: ["system:unauthenticated"]
+
+
+  # ===========================================================================
+  # 11. RBAC READ
+  # (không rule nào dùng riêng)
+  # ===========================================================================
+  #
+  # GET/LIST/WATCH RBAC vẫn cần audit.
+  #
+  # Ví dụ GET clusterroles / clusterrolebindings từ một identity bất thường
+  # có thể là reconnaissance.
+  #
+  # Nhưng không cần RequestResponse.
+  #
+  # ===========================================================================
+
+  - level: Metadata
+    omitStages: ["RequestReceived", "ResponseStarted"]
+    verbs: ["get", "list", "watch"]
+    resources:
+      - group: "rbac.authorization.k8s.io"
+        resources:
+          - "roles"
+          - "rolebindings"
+          - "clusterroles"
+          - "clusterrolebindings"
+
+
+  # ===========================================================================
+  # 12. WORKLOAD / ADMISSION / CERTIFICATE WRITE - REQUEST
+  # (rule 13, 14, 32, 34, 35, 36, 37, 38, 39, 43: pods; rule 25: services;
+  #  rule 26: webhook; rule 27: CSR; rule 41, 42: deployments/daemonsets/cronjobs)
+  # ===========================================================================
+  #
+  # Cần nội dung request để phát hiện:
+  #
+  #   - pod privileged, hostPath, hostNetwork
+  #   - ephemeral container được chèn vào pod
+  #   - admission webhook/policy bị thay đổi
+  #   - CSR được tạo hoặc phê duyệt
+  #   - service bị mở ra ngoài (NodePort, LoadBalancer, externalIPs)
+  #
+  # LƯU Ý: giá trị env viết thẳng trong manifest cũng sẽ vào audit log.
+  # Cần giới hạn quyền đọc log.
+  #
+  # ===========================================================================
+
+  - level: Request
+    omitStages: ["RequestReceived", "ResponseStarted"]
+    verbs: ["create", "update", "patch"]
+    resources:
+      - group: ""
+        resources: ["pods", "pods/ephemeralcontainers", "replicationcontrollers", "services"]
+      - group: "apps"
+        resources: ["deployments", "daemonsets", "statefulsets", "replicasets"]
+      - group: "batch"
+        resources: ["jobs", "cronjobs"]
+      - group: "admissionregistration.k8s.io"
+      - group: "certificates.k8s.io"
+
+
+  # ===========================================================================
+  # 13. DEFAULT
+  # (rule 11, 12, 15, 16, 22, 33: dựa trên Metadata + annotations;
+  #  rule 23: chạy trên alert của các rule khác, không đọc audit log)
+  # ===========================================================================
+  #
+  # Tất cả request chưa match các rule phía trên:
+  #
+  #   -> Metadata
+  #
+  # Đây là phần quan trọng để policy có coverage rộng và portable.
+  #
+  # Metadata cho phép SOC biết:
+  #
+  #   who, when, verb, resource, namespace, object, response status
+  #
+  # mà không làm volume tăng quá lớn như RequestResponse.
+  #
+  # ===========================================================================
+
+  - level: Metadata
+    omitStages: ["RequestReceived", "ResponseStarted"]
+
+
+
+  # Những chỗ sửa policy không giải quyết được:
+  #
+  # Rule 1: query có thể sót thao tác list do null.
+  # Rule 30: query tìm requestObject.spec.serviceAccountName trên RoleBinding,
+  #         mà RoleBinding không có spec. Rule này sẽ không khớp; cần sửa query
+  #         sang requestObject.subjects.
+  # Rule 10: request anonymous vào Secret, ConfigMap, token vẫn là Metadata để
+  #          không ghi body, nên không được đếm.
+  # Rule 23: chạy trên alert của rule khác, nên cần bật các rule đó trước.
+  #
+  # Nhiều rule còn có danh sách loại trừ sẵn (namespace, image, ServiceAccount);
+  # hãy rà lại cho khớp môi trường của mình.
+  #
+  # Khi test, ưu tiên rule 9, 20, 24 và 25, vì chúng kiểm tra được bốn
+  # phần khác nhau của policy: delete events, stage của exec, RequestResponse
+  # và Request.
