@@ -1,5 +1,5 @@
 # values.yaml
-# helm install falco -n falco falcosecurity/falco -f values.yaml --version 9.2.0  
+# helm install falco -n falco falcosecurity/falco -f values.yaml --version 9.2.2  
 
 
 controller:
@@ -38,6 +38,15 @@ falco:
   syslog_output:
     enabled: false
 
+falcoctl:
+  artifact:
+    install:
+      # -- Enable the init container.
+      enabled: true
+    follow:
+      # -- Enable the sidecar container.
+      enabled: true
+
 collectors:
   # -- Enable/disable all the metadata collectors.
   enabled: true
@@ -60,33 +69,42 @@ collectors:
     # https://github.com/falcosecurity/charts/tree/master/charts/k8s-metacollector
     # When this option is disabled, Falco falls back to the container annotations to grab the metadata.
     # In such a case, only the ID, name, namespace, labels of the pod will be available.
-    enabled: true
+    enabled: false
+
+k8s-metacollector:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
 
 customRules:
   my-custom-rules.yaml: |-
-    # --- Disable rule mặc định ---
-    # - rule: Drop and execute new binary in container
-    #   enabled: false
+    # # --- Disable rule mặc định ---
+    # # - rule: Drop and execute new binary in container
+    # #   enabled: false
 
-    # --- Thêm custom rule mới ---
-    # - rule: Unauthorized Shell in Container (My custom rule)
-    #   desc: Detect when a shell is spawned inside a container
+    # # --- Thêm custom rule mới ---
+    # # - rule: Unauthorized Shell in Container (My custom rule)
+    # #   desc: Detect when a shell is spawned inside a container
+    # #   condition: >
+    # #     spawned_process and 
+    # #     container and 
+    # #     proc.name in (bash, sh, zsh)
+    # #   output: "Shell spawned in container (user=%user.name container_id=%container.id image=%container.image.repository command=%proc.cmdline)"
+    # #   priority: WARNING
+    # #   tags: [container, shell]
+
+    # # Khai báo Macro định nghĩa các hành vi cấp phát/thu hồi Volume hợp lệ của Kubelet
+    # # (Dựa vào cmdline để bắt chuẩn xác ngay cả khi không rõ parent process)
+    # - macro: minikube_kubelet_volume_ops
     #   condition: >
-    #     spawned_process and 
-    #     container and 
-    #     proc.name in (bash, sh, zsh)
-    #   output: "Shell spawned in container (user=%user.name container_id=%container.id image=%container.image.repository command=%proc.cmdline)"
-    #   priority: WARNING
-    #   tags: [container, shell]
-
-    # Khai báo Macro định nghĩa các hành vi cấp phát/thu hồi Volume hợp lệ của Kubelet
-    # (Dựa vào cmdline để bắt chuẩn xác ngay cả khi không rõ parent process)
-    - macro: minikube_kubelet_volume_ops
-      condition: >
-        (proc.name in ("mount", "umount")) and 
-        (proc.pname = "kubelet" or proc.cmdline contains "/var/lib/kubelet/pods/")      
-    # Đưa macro vào rule gốc của Falco
-    - rule: Drop and execute new binary in container
-      condition: and not minikube_kubelet_volume_ops
-      override:
-        condition: append
+    #     (proc.name in ("mount", "umount")) and 
+    #     (proc.pname = "kubelet" or proc.cmdline contains "/var/lib/kubelet/pods/")      
+    # # Đưa macro vào rule gốc của Falco
+    # - rule: Drop and execute new binary in container
+    #   condition: and not minikube_kubelet_volume_ops
+    #   override:
+    #     condition: append
