@@ -1,0 +1,201 @@
+# values.yaml
+# helm install falco -n falco falcosecurity/falco -f values.yaml --version 9.2.2  
+
+controller:
+  kind: daemonset
+
+driver:
+  enabled: true
+  kind: auto
+
+scc:
+  # -- Create OpenShift's Security Context Constraint.
+  create: false
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 512Mi
+  # -- Maximum amount of resources that Falco container could get.
+  # If you are enabling more than one source in falco, than consider to increase
+  # the cpu limits.
+  limits:
+    cpu: 1000m
+    memory: 1024Mi
+
+falco:
+  # alert dạng json format
+  json_output: true
+
+  # xuất alert ra stdout để vector thu thập
+  stdout_output:
+    enabled: true
+
+  # tắt do trùng với stdout_output
+  syslog_output:
+    enabled: false
+
+  # [Stable] `file_output`
+  #
+  # -- Send alerts to a file.
+  # Each new alert will be added to a new line.
+  # It's important to note that Falco does not perform log rotation for this
+  # file. Furthermore, the file will be closed and reopened if Falco receives
+  # the SIGUSR1 signal.
+  file_output:
+    # -- Enable sending alerts to a file.
+    enabled: false
+    # -- If true, the file will be opened once and continuously written to.
+    # If false, the file will be reopened for each output message.
+    keep_alive: false
+    # -- Path to the file where alerts will be appended.
+    filename: ./events.txt
+
+  append_output:
+    # Giữ các field được rule/plugin đánh dấu là suggested output
+    - suggested_output: true
+
+    # Bổ sung metadata cho tất cả alert từ syscall
+    - match:
+        source: syscall
+      # https://falco.org/blog/falco-k8smeta-plugin/
+      # https://github.com/falcosecurity/plugins/tree/main/plugins/k8smeta#supported-fields
+      extra_fields:
+        # Pod context
+        - k8smeta.pod.name
+        - k8smeta.pod.uid
+        - k8smeta.pod.ip
+        - k8smeta.pod.labels
+
+        # Namespace context
+        - k8smeta.ns.name
+        - k8smeta.ns.uid
+        - k8smeta.ns.labels
+
+        # Deployment context
+        - k8smeta.deployment.name
+        - k8smeta.deployment.uid
+        - k8smeta.deployment.labels
+
+        # ReplicaSet context
+        - k8smeta.rs.name
+        - k8smeta.rs.uid
+
+        # Service context
+        - k8smeta.svc.name
+        - k8smeta.svc.uid
+
+falcoctl:
+  image:
+    # -- The image pull policy.
+    pullPolicy: IfNotPresent
+    # -- The image registry to pull from.
+    registry: docker.io
+    # -- The image repository to pull from.
+    repository: falcosecurity/falcoctl
+    # -- The image tag to pull.
+    tag: "0.14.2"
+
+  artifact:
+    install:
+      # -- Enable the init container.
+      # -- Runs "falcoctl artifact install" command as an init container. It is used to install artifacts before
+      # Falco starts. It provides them to Falco by using an emptyDir volume.
+      enabled: true
+    follow:
+      # -- Enable the sidecar container.
+      # -- Runs "falcoctl artifact follow" command as a sidecar container. It is used to automatically check for
+      # updates given a list of artifacts. If an update is found it downloads and installs it in a shared folder (emptyDir)
+      # that is accessible by Falco. Rulesfiles are automatically detected and loaded by Falco once they are installed in the
+      # correct folder by falcoctl. To prevent new versions of artifacts from breaking Falco, the tool checks if it is compatible
+      # with the running version of Falco before installing it.
+      enabled: true
+
+  # -- Configuration file of the falcoctl tool. It is saved in a configmap and mounted on the falcotl containers.
+  config:
+    # -- List of indexes that falcoctl downloads and uses to locate and download artiafcts. For more info see:
+    # https://github.com/falcosecurity/falcoctl/blob/main/proposals/20220916-rules-and-plugin-distribution.md#index-file-overview
+    indexes:
+      - name: falcosecurity
+        url: https://falcosecurity.github.io/falcoctl/index.yaml
+    # -- Configuration used by the artifact commands.
+    artifact:
+      install:
+        # -- List of artifacts to be installed by the falcoctl init container.
+        refs: [falco-rules:5]
+        # -- Directory where the rulesfiles are saved. The path is relative to the container, which in this case is an emptyDir
+        # mounted also by the Falco pod.
+        rulesfilesDir: /rulesfiles
+        # -- Same as the one above but for the artifacts.
+        pluginsDir: /plugins
+        # -- Directory where falcoctl will save its artifact state files. This directory is shared between the init container
+        # and the sidecar to maintain state consistency across artifact install and follow operations.
+        stateDir: /artifactstate
+      follow:
+        # -- List of artifacts to be followed by the falcoctl sidecar container.
+        refs: [falco-rules:5]
+        # -- How often the tool checks for new versions of the followed artifacts.
+        every: 168h
+        # -- HTTP endpoint that serves the api versions of the Falco instance. It is used to check if the new versions are compatible
+        # with the running Falco instance.
+        falcoversions: http://localhost:8765/versions
+        # -- See the fields of the artifact.install section.
+        rulesfilesDir: /rulesfiles
+        # -- See the fields of the artifact.install section.
+        pluginsDir: /plugins
+        # -- See the fields of the artifact.install section.
+        stateDir: /artifactstate
+
+# Collectors for data enrichment (scenario requirement)
+collectors:
+  # -- Enable/disable all the metadata collectors.
+  enabled: true
+
+  # -- This collector is designed to collect metadata from various container engines and provide a unified interface through the container plugin.
+  # When enabled, it will deploy the container plugin and use it to collect metadata from the container engines.
+  # Keep in mind that the old collectors (docker, containerd, crio, podman) will use the container plugin to collect metadata under the hood.
+  containerEngine:
+    # -- Enable Container Engine support.
+    enabled: true
+    # -- pluginRef is the OCI reference for the container plugin. It could be a full reference such as
+    # "ghcr.io/falcosecurity/plugins/plugin/container:0.7.4". Or just name + tag: container:0.7.4.
+    pluginRef: "ghcr.io/falcosecurity/plugins/plugin/container:0.7.4"
+
+  # -- kubernetes holds the configuration for the kubernetes collector. Starting from version 0.37.0 of Falco, the legacy
+  # kubernetes client has been removed. A new standalone component named k8s-metacollector and a Falco plugin have been developed
+  # to solve the issues that were present in the old implementation. More info here: https://github.com/falcosecurity/falco/issues/2973
+  kubernetes:
+    # -- enabled specifies whether the Kubernetes metadata should be collected using the k8smeta plugin and the k8s-metacollector component.
+    # It will deploy the k8s-metacollector external component that fetches Kubernetes metadata and pushes them to Falco instances.
+    # For more info see:
+    # https://github.com/falcosecurity/k8s-metacollector
+    # https://github.com/falcosecurity/charts/tree/master/charts/k8s-metacollector
+    # When this option is disabled, Falco falls back to the container annotations to grab the metadata.
+    # In such a case, only the ID, name, namespace, labels of the pod will be available.
+    enabled: true
+
+k8s-metacollector:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+customRules:
+  my-custom-rules.yaml: |-
+    # # --- Disable rule mặc định ---
+    # # - rule: Drop and execute new binary in container
+    # #   enabled: false
+
+    # # --- Thêm custom rule mới ---
+    # # - rule: Unauthorized Shell in Container (My custom rule)
+    # #   desc: Detect when a shell is spawned inside a container
+    # #   condition: >
+    # #     spawned_process and 
+    # #     container and 
+    # #     proc.name in (bash, sh, zsh)
+    # #   output: "Shell spawned in container (user=%user.name container_id=%container.id image=%container.image.repository command=%proc.cmdline)"
+    # #   priority: WARNING
+    # #   tags: [container, shell]
