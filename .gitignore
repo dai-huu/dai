@@ -31,3 +31,5 @@ falcoctl/falcoctl
 falcoctl/LICENSE
 falcoctl/README.md
 falcoctl/my-github-token.txt
+falcoctl/my-github-token.json
+github-packages-write-token.txt
