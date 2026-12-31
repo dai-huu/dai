@@ -1,0 +1,70 @@
+# helm upgrade --install kubescape kubescape/kubescape-operator -n kubescape --create-namespace --set clusterName=`kubectl config current-context` --set capabilities.continuousScan=enable
+
+# NOTES:
+# Thank you for installing kubescape-operator version 1.43.0.
+# View your cluster's configuration scanning schedule:
+# kubectl -n kubescape get cj kubescape-scheduler -o=jsonpath='{.metadata.name}{"\t"}{.spec.schedule}{"\n"}'
+
+# To change the schedule, set `.spec.schedule`:
+# kubectl -n kubescape edit cj kubescape-scheduler
+# View your cluster's image scanning schedule:
+# kubectl -n kubescape get cj kubevuln-scheduler -o=jsonpath='{.metadata.name}{"\t"}{.spec.schedule}{"\n"}'
+
+# To change the schedule, edit `.spec.schedule`:
+# kubectl -n kubescape edit cj kubevuln-scheduler
+
+# The in-cluster Kubescape APIs require a service-account token (audience kubescape.io) authorized by RBAC; 
+# set global.apiAuth.enabled=false to turn this off. 
+# External callers should create OperatorCommand objects instead of calling the APIs (kubescape CLI v4.0.19 and later do).
+
+# View your image vulnerabilities scan summaries:
+# kubectl get vulnerabilitymanifestsummaries -A
+
+# Detailed reports are also available:
+# kubectl get vulnerabilitymanifests -A
+
+# kubescape-operator generates suggested network policies. To view them:
+# kubectl get generatednetworkpolicies -n <namespace>
+
+# NetworkPolicies restrict ingress to the kubescape components (global.networkPolicy.enabled).
+# See https://github.com/kubescape/helm-charts/blob/main/docs/features/network-policies.md
+
+# cluster name: cluster name must be defined by the user!
+# --set clusterName=`kubectl config current-context`
+clusterName: "cluster"
+
+capabilities:
+  # Core operator and cluster posture scanning
+  operator: enable
+  configurationScan: enable
+  continuousScan: enable
+  nodeScan: enable
+
+  # Image inventory and vulnerability scanning
+  nodeSbomGeneration: enable
+  scanEmbeddedSBOMs: enable
+  vulnerabilityScan: enable
+  relevancy: enable
+
+  # Runtime and network features
+  runtimeObservability: enable
+  networkPolicyService: enable
+  networkEventsStreaming: disable
+  runtimeDetection: enable
+  malwareDetection: enable
+  nodeProfileService: disable
+  admissionController: enable
+  httpDetection: enable
+  seccompProfileService: enable
+  seccompProfileBackend: crd
+
+  # Other non-experimental capabilities
+  manageWorkloads: enable
+  syncSBOM: disable
+  sbomExport: disable
+  agentRuntimePosture: enable
+  riskAcceptance: enable
+  remediation: disable
+  prometheusExporter: disable
+
+  # Experimental capabilities (VEX and sandbox features) are omitted.

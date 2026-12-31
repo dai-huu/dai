@@ -1,0 +1,25 @@
+# appy để fix RuntimeRuleAlertBinding all-rules-all-pods của họ bị sai tên (Port forward và Malicious Ptrace Usage)
+# Tên đúng trong default-rules.yaml của họ là:
+# Port forward -> Port forward to pod
+# Malicious Ptrace Usage -> Unexpected Ptrace Syscall Usage
+
+apiVersion: kubescape.io/v1
+kind: RuntimeRuleAlertBinding
+metadata:
+  name: custom-runtime-rules
+spec:
+  namespaceSelector:
+    matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: NotIn
+        values:
+          - kubescape
+          - kube-system
+          - kube-public
+          - kube-node-lease
+          - kubeconfig
+          - gmp-system
+          - gmp-public
+  rules:
+    - ruleName: Port forward to pod
+    - ruleName: Unexpected Ptrace Syscall Usage

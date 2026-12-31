@@ -1,0 +1,75 @@
+# helm upgrade --install kubescape kubescape/kubescape-operator -n kubescape --create-namespace --set clusterName=`kubectl config current-context` -f kubescape/runtime-detect/values.yaml
+
+capabilities:
+  operator: enable
+
+  # Disable non-runtime scanning
+  configurationScan: disable
+  continuousScan: disable
+  nodeScan: disable
+  nodeSbomGeneration: disable
+  scanEmbeddedSBOMs: disable
+  vulnerabilityScan: disable
+  relevancy: disable
+  vexGeneration: disable
+
+  # Enable eBPF Runtime Detection
+  runtimeDetection: enable
+  # không tạo profile (cần tắt runtimeObservability và relevancy) và không muốn check hành vi bằng profile
+  runtimeObservability: disable
+  networkEventsStreaming: enable
+  networkPolicyService: enable
+
+  httpDetection: enable
+
+  # Disable Malware Scanner
+  malwareDetection: disable
+
+  # Disable behavioral learning
+  nodeProfileService: disable
+
+alertCRD:
+  installDefault: true
+  scopeClustered: true
+  scopeNamespaced: false
+
+nodeAgent:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 1024Mi
+  config:
+    hostSensor:
+      excludedSensors:
+        - KubeProxyInfo
+    ruleCooldown:
+      ruleCooldownDuration: 1h # duration string
+      ruleCooldownAfterCount: 1
+      ruleCooldownOnProfileFailure: true
+      ruleCooldownMaxSize: 20000
+    # để bỏ qua cooldown (các cấu hình cooldown trên sẽ không còn ý nghĩa)
+    alertDeduplication:
+      bypass: true 
+
+# Operator
+operator:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 800Mi
+
+# Storage
+storage:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
