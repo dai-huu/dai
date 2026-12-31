@@ -26,6 +26,15 @@ resources:
     cpu: 1000m
     memory: 1024Mi
 
+k8s-metacollector:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
 collectors:
   # -- Enable/disable all the metadata collectors.
   enabled: true
