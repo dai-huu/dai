@@ -4,13 +4,45 @@
 controller:
   kind: daemonset
 
-driver:
-  enabled: true
-  kind: auto
-
 scc:
   # -- Create OpenShift's Security Context Constraint.
   create: false
+
+image:
+  # -- The image pull policy.
+  pullPolicy: IfNotPresent
+  # -- The image registry to pull from.
+  registry: docker.io
+  # -- The image repository to pull from
+  repository: falcosecurity/falco
+  # -- The image tag to pull. Overrides the image tag whose default is the chart appVersion.
+  tag: ""
+
+# -- Secrets containing credentials when pulling from private/secure registries.
+imagePullSecrets: []
+
+driver:
+  # -- Set it to false if you want to deploy Falco without the drivers.
+  # Always set it to false when using Falco with plugins.
+  enabled: true
+  # -- kind tells Falco which driver to use. Available options: kmod (kernel driver), modern_ebpf (modern eBPF probe).
+  kind: auto
+  # -- Configuration for the Falco init container.
+  loader:
+    # -- Enable/disable the init container.
+    enabled: true
+    initContainer:
+      image:
+        # -- The image pull policy.
+        pullPolicy: IfNotPresent
+        # -- The image registry to pull from.
+        registry: docker.io
+        # -- The image repository to pull from.
+        repository: falcosecurity/falco-driver-loader
+        #  -- Overrides the image tag whose default is the chart appVersion.
+        tag: ""
+
+
 
 resources:
   requests:
@@ -22,6 +54,28 @@ resources:
   limits:
     cpu: 1000m
     memory: 1024Mi
+
+# chart con k8s-metacollector
+k8s-metacollector:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 256Mi
+
+  image:
+    # -- pullPolicy is the policy used to determine when a node should attempt to pull the container image.
+    pullPolicy: IfNotPresent
+    # -- pullSecects a list of secrets containing credentials used when pulling from private/secure registries.
+    pullSecrets: []
+    # -- registry is the image registry to pull from.
+    registry: docker.io
+    # -- repository is the image repository to pull from
+    repository: falcosecurity/k8s-metacollector
+    # -- tag is image tag to pull. Overrides the image tag whose default is the chart appVersion.
+    tag: ""
 
 falco:
   # alert dạng json format
@@ -48,7 +102,6 @@ falco:
     keep_alive: false
     # -- Path to the file where alerts will be appended.
     filename: /var/log/falco/alerts.log
-
 
   append_output:
     # Giữ các field được rule/plugin đánh dấu là suggested output
@@ -173,15 +226,11 @@ collectors:
     # When this option is disabled, Falco falls back to the container annotations to grab the metadata.
     # In such a case, only the ID, name, namespace, labels of the pod will be available.
     enabled: true
+    # --pluginRef is the OCI reference for the k8smeta plugin. It could be a full reference such as:
+    # "ghcr.io/falcosecurity/plugins/plugin/k8smeta:0.4.2". Or just name + tag: k8smeta:0.4.2.
+    pluginRef: "ghcr.io/falcosecurity/plugins/plugin/k8smeta:0.4.2"
 
-k8s-metacollector:
-  resources:
-    requests:
-      cpu: 100m
-      memory: 128Mi
-    limits:
-      cpu: 500m
-      memory: 256Mi
+
 
 mounts:
   # Persist Falco alert files on each node running the DaemonSet pod.
